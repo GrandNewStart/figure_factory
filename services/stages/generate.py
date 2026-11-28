@@ -21,7 +21,6 @@ import gc
 import logging
 import math
 import random
-import threading
 import time
 from dataclasses import dataclass
 
@@ -40,8 +39,6 @@ MODES = ("standard", "no_kv_cache")
 GB = 1024**3
 PATCH = 16  # one transformer token per 16x16 pixel tile
 
-_te_lock = threading.Lock()
-_shared: dict = {}
 
 
 # ---- KV cache tracking (so it can be freed before VAE decode) ------------------------------------
@@ -113,22 +110,19 @@ def estimate_peak_gb(mode: str, out_wh: tuple[int, int], ref_whs: list[tuple[int
 
 
 # ---- model loading -------------------------------------------------------------------------------
-def _text_encoder():
-    """Load the shared text encoder + processor once (CPU-resident, streamed to GPU)."""
-    with _te_lock:
-        if "te" not in _shared:
-            from diffusers.hooks import apply_group_offloading
-            from transformers import Qwen3VLForConditionalGeneration, Qwen3VLProcessor
+TE_NAME = "qwen21-text-encoder"
 
-            t0 = time.time()
-            path = config.QWEN21["base"]
-            te = Qwen3VLForConditionalGeneration.from_pretrained(path / "text_encoder", dtype=torch.bfloat16)
-            te.eval()
-            apply_group_offloading(te, onload_device=torch.device("cuda"), offload_type="leaf_level", use_stream=True)
-            _shared["te"] = te
-            _shared["processor"] = Qwen3VLProcessor.from_pretrained(path / "processor")
-            log.info("text encoder ready in %.1fs (CPU-resident, streamed)", time.time() - t0)
-        return _shared["te"], _shared["processor"]
+
+def _load_text_encoder(mm) -> tuple:
+    """Shared text encoder + processor: bf16 in pinned CPU RAM, streamed to the GPU per layer."""
+    from diffusers.hooks import apply_group_offloading
+    from transformers import Qwen3VLForConditionalGeneration, Qwen3VLProcessor
+
+    path = config.QWEN21["base"]
+    te = Qwen3VLForConditionalGeneration.from_pretrained(path / "text_encoder", dtype=torch.bfloat16)
+    te.eval()
+    apply_group_offloading(te, onload_device=torch.device("cuda"), offload_type="leaf_level", use_stream=True)
+    return te, Qwen3VLProcessor.from_pretrained(path / "processor")
 
 
 @dataclass
@@ -275,12 +269,12 @@ class Qwen21Engine:
         }
 
 
-def _load(variant: str) -> Qwen21Engine:
+def _load(variant: str, mm) -> Qwen21Engine:
     from diffusers import QwenImage21Pipeline, QwenImage21Transformer2DModel
     from torchao.quantization import Float8DynamicActivationFloat8WeightConfig, PerRow, quantize_
 
     _install_kv_tracking()
-    te, processor = _text_encoder()
+    te, processor = mm.get(TE_NAME)
     path = config.QWEN21[variant]
     tf = QwenImage21Transformer2DModel.from_pretrained(path / "transformer", torch_dtype=torch.bfloat16)
     tf.to("cuda")
@@ -296,19 +290,28 @@ def _load(variant: str) -> Qwen21Engine:
 
 
 def _unload(engine: Qwen21Engine) -> None:
-    # The text encoder is shared and stays in CPU RAM (held by _shared); dropping the pipeline
-    # releases the transformer and VAE, the only GPU-resident parts.
+    # The text encoder is a separate managed model (TE_NAME); dropping the pipeline releases the
+    # transformer and VAE, the only GPU-resident parts.
     engine.pipe = None
 
 
 def specs() -> list[ModelSpec]:
-    return [
+    te = ModelSpec(
+        name=TE_NAME,
+        loader=_load_text_encoder,
+        resident_gb=0.0,  # streamed: ~1.2GB transient during encode, counted in the job estimate
+        ram_gb=config.QWEN21_TE_RAM_GB,
+        ram_load_peak_gb=config.QWEN21_TE_RAM_LOAD_PEAK_GB,
+        description="Qwen-Image-2.1 text encoder (Qwen3-VL fine-tune), bf16 pinned in CPU RAM, streamed",
+    )
+    return [te] + [
         ModelSpec(
             name=f"qwen21-{v}",
-            loader=lambda v=v: _load(v),
+            loader=lambda mm, v=v: _load(v, mm),
             unloader=_unload,
             resident_gb=config.QWEN21_RESIDENT_GB,
             load_peak_gb=config.QWEN21_LOAD_PEAK_GB,
+            requires=[TE_NAME],
             description=d,
         )
         for v, d in (

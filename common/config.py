@@ -22,6 +22,12 @@ QWEN21_DEFAULT_STEPS = {"base": 40, "turbo": 8}
 #   FP8 transformer resident 6.6GB + VAE 0.6GB; peak during load/quantize 14.1GB;
 #   VAE decode with 768px tiles peaks at 11.0GB total. 256/512px tiles leave visible seams.
 QWEN21_RESIDENT_GB = 7.3
+# Text encoder pinned in CPU RAM: MemAvailable drops by ~22.5GB once it is loaded (2026-11-28).
+QWEN21_TE_RAM_GB = 22.5
+QWEN21_TE_RAM_LOAD_PEAK_GB = 1.0
+
+# System RAM that must stay available after any model load (the box froze once when it didn't).
+RAM_FLOOR_GB = float(os.environ.get("VF_RAM_FLOOR_GB", "3.0"))
 QWEN21_LOAD_PEAK_GB = 14.5
 QWEN21_VAE_TILE = 768
 
@@ -46,3 +52,12 @@ QWEN21_VRAM = {
 ALPHA_NOISE_FLOOR = 8
 
 MAX_SIDE = 2048
+
+# Local planner LLM. Measured 2026-11-28 (tools/probe_llm.py): FP8 load 9.9s, VRAM 10.7GB resident,
+# 11.05GB peak with one 1024² image; RAM +0.4GB while loading (mmap -> GPU). Without the
+# causal_conv1d kernel: ~5-14 tok/s (non-thinking plan ~30s, thinking ~2min).
+LLM_PATH = MODELS_DIR / "Qwen__Qwen3.5-9B"
+LLM_RESIDENT_GB = 10.8
+LLM_LOAD_PEAK_GB = 11.2
+LLM_RAM_LOAD_PEAK_GB = 1.5
+LLM_MAX_IMAGE_SIDE = 1024

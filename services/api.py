@@ -19,8 +19,9 @@ from pydantic import BaseModel, Field
 
 from common import config, gpu
 from common.imageio import b64_to_image, image_to_b64_png
-from common.model_manager import ModelManager
+from common.model_manager import InsufficientMemory, ModelManager
 from services.stages import generate as gen_stage
+from services.stages import llm as llm_stage
 
 config.LOGS_DIR.mkdir(exist_ok=True)
 logging.basicConfig(
@@ -31,8 +32,8 @@ logging.basicConfig(
 log = logging.getLogger("vf.api")
 
 STARTED = time.time()
-mm = ModelManager(config.VRAM_BUDGET_GB)
-for spec in gen_stage.specs():
+mm = ModelManager(config.VRAM_BUDGET_GB, config.RAM_FLOOR_GB)
+for spec in gen_stage.specs() + llm_stage.specs():
     mm.register(spec)
 
 app = FastAPI(title="Vision Factory GPU services", version="0.1.0")
@@ -54,6 +55,24 @@ class GenerateRequest(BaseModel):
     ref_resolution: int = Field(config.DEFAULT_REF_RESOLUTION, ge=256, le=1536,
                                 description="References are resized to this side² area before encoding")
     vram_mode: Literal["auto", "standard", "no_kv_cache"] = "auto"
+
+
+class ChatContent(BaseModel):
+    type: Literal["text", "image"]
+    text: str | None = None
+    image_b64: str | None = None
+
+
+class ChatMessage(BaseModel):
+    role: Literal["system", "user", "assistant"]
+    content: str | list[ChatContent]
+
+
+class ChatRequest(BaseModel):
+    messages: list[ChatMessage] = Field(..., min_length=1)
+    max_new_tokens: int = Field(2048, ge=1, le=16384)
+    temperature: float = Field(0.0, ge=0.0, le=2.0)
+    thinking: bool = False
 
 
 class GenerateResponse(BaseModel):
@@ -102,6 +121,8 @@ def generate(req: GenerateRequest):
                 true_cfg_scale=req.true_cfg_scale, rgba=req.rgba,
                 ref_resolution=req.ref_resolution, mode=req.vram_mode,
             )
+    except InsufficientMemory as e:
+        raise HTTPException(507, str(e))
     except gen_stage.JobTooLarge as e:
         log.info("[%s] refused: %s", call_id, e)
         raise HTTPException(413, {"error": str(e), "max_ref_resolution": e.max_ref_resolution,
@@ -118,6 +139,29 @@ def generate(req: GenerateRequest):
     log.info("[%s] done in %.1fs (gpu %.1fs, mode %s, peak %.1fGB est %.1fGB)", call_id, meta["wall_seconds"],
              meta["gpu_seconds"], meta["vram_mode"], meta["vram_peak_gb"], meta["vram_estimate"]["peak_gb"])
     return GenerateResponse(call_id=call_id, image_png_b64=image_to_b64_png(img), meta=meta)
+
+
+@app.post("/llm/chat")
+def llm_chat(req: ChatRequest):
+    call_id = uuid.uuid4().hex[:12]
+    msgs = [m.model_dump() for m in req.messages]
+    n_img = sum(1 for m in msgs if isinstance(m["content"], list) for c in m["content"] if c["type"] == "image")
+    log.info("[%s] llm chat msgs=%d images=%d thinking=%s", call_id, len(msgs), n_img, req.thinking)
+    t0 = time.time()
+    try:
+        hf_msgs = llm_stage.to_hf_messages(msgs, b64_to_image)
+        with mm.use(llm_stage.NAME, job=f"llm:{call_id}") as llm:
+            out = llm.chat(hf_msgs, max_new_tokens=req.max_new_tokens, temperature=req.temperature,
+                           thinking=req.thinking)
+    except InsufficientMemory as e:
+        raise HTTPException(507, str(e))
+    except Exception as e:
+        log.exception("[%s] failed", call_id)
+        raise HTTPException(500, f"{type(e).__name__}: {e}")
+    out["wall_seconds"] = round(time.time() - t0, 2)
+    log.info("[%s] done in %.1fs (%d tok, %.1f tok/s)", call_id, out["wall_seconds"],
+             out["usage"]["output_tokens"], out["tokens_per_s"] or 0)
+    return {"call_id": call_id, **out}
 
 
 if __name__ == "__main__":
