@@ -21,7 +21,12 @@ from common import config, gpu
 from common.imageio import b64_to_image, image_to_b64_png
 from common.model_manager import InsufficientMemory, ModelManager
 from services.stages import generate as gen_stage
+from services.stages import controlnet as cn_stage
+from services.stages import identity as identity_stage
 from services.stages import llm as llm_stage
+from services.stages import matte as matte_stage
+from services.stages import pose as pose_stage
+from services.stages import refine as refine_stage
 
 config.LOGS_DIR.mkdir(exist_ok=True)
 logging.basicConfig(
@@ -33,7 +38,7 @@ log = logging.getLogger("vf.api")
 
 STARTED = time.time()
 mm = ModelManager(config.VRAM_BUDGET_GB, config.RAM_FLOOR_GB)
-for spec in gen_stage.specs() + llm_stage.specs():
+for spec in gen_stage.specs() + cn_stage.specs() + pose_stage.specs() + matte_stage.specs() + llm_stage.specs():
     mm.register(spec)
 
 app = FastAPI(title="Vision Factory GPU services", version="0.1.0")
@@ -55,6 +60,9 @@ class GenerateRequest(BaseModel):
     ref_resolution: int = Field(config.DEFAULT_REF_RESOLUTION, ge=256, le=1536,
                                 description="References are resized to this side² area before encoding")
     vram_mode: Literal["auto", "standard", "no_kv_cache"] = "auto"
+    control_image: str | None = Field(None, description="base64 control image (OpenPose skeleton, depth, ...) "
+                                                         "for the ControlNet; forces no_kv_cache mode")
+    control_scale: float = Field(1.0, ge=0.0, le=2.0)
 
 
 class ChatContent(BaseModel):
@@ -99,6 +107,22 @@ def models():
     return {"vram_budget_gb": mm.budget, "models": mm.status()}
 
 
+class UnloadRequest(BaseModel):
+    name: str | None = Field(None, description="model to unload; omit to unload everything")
+
+
+@app.post("/admin/unload")
+def admin_unload(req: UnloadRequest):
+    """Free GPU/RAM now (waits for the current job)."""
+    if req.name:
+        if req.name not in mm.specs:
+            raise HTTPException(404, f"unknown model {req.name}")
+        mm.evict(req.name)
+    else:
+        mm.unload_all()
+    return {"loaded": [m["name"] for m in mm.status() if m["loaded"]], **gpu.snapshot()}
+
+
 @app.post("/generate", response_model=GenerateResponse)
 def generate(req: GenerateRequest):
     call_id = uuid.uuid4().hex[:12]
@@ -108,14 +132,21 @@ def generate(req: GenerateRequest):
         raise HTTPException(422, "width and height must be multiples of 32")
     try:
         refs = [b64_to_image(r) for r in req.references]
+        control_img = b64_to_image(req.control_image) if req.control_image else None
     except Exception as e:
-        raise HTTPException(422, f"could not decode reference image: {e}")
+        raise HTTPException(422, f"could not decode image: {e}")
 
     t0 = time.time()
     log.info("[%s] generate model=%s refs=%d rgba=%s", call_id, req.model, len(refs), req.rgba)
     try:
-        with mm.use(f"qwen21-{req.model}", job=f"generate:{call_id}") as engine:
+        names = [f"qwen21-{req.model}"] + ([cn_stage.NAME] if control_img is not None else [])
+        with mm.use(names, job=f"generate:{call_id}", exclusive=True) as models:
+            engine = models[0]
             img, meta = engine.generate(
+                control=models[1] if control_img is not None else None, control_image=control_img,
+                control_scale=req.control_scale,
+                # free the ControlNet's ~3.6GB before decode; it reloads (~6s) for the next control job
+                on_denoise_end=(lambda: mm.evict(cn_stage.NAME)) if control_img is not None else None,
                 prompt=req.prompt, negative_prompt=req.negative_prompt, references=refs,
                 width=req.width, height=req.height, steps=req.steps, seed=req.seed,
                 true_cfg_scale=req.true_cfg_scale, rgba=req.rgba,
@@ -139,6 +170,140 @@ def generate(req: GenerateRequest):
     log.info("[%s] done in %.1fs (gpu %.1fs, mode %s, peak %.1fGB est %.1fGB)", call_id, meta["wall_seconds"],
              meta["gpu_seconds"], meta["vram_mode"], meta["vram_peak_gb"], meta["vram_estimate"]["peak_gb"])
     return GenerateResponse(call_id=call_id, image_png_b64=image_to_b64_png(img), meta=meta)
+
+
+class PoseExtractRequest(BaseModel):
+    image_b64: str
+    max_people: int = Field(4, ge=1, le=10)
+
+
+class PoseRenderRequest(BaseModel):
+    pose: dict
+    width: int | None = Field(None, ge=64, le=4096)
+    height: int | None = Field(None, ge=64, le=4096)
+    hands: bool = True
+    face: bool = True
+
+
+@app.post("/pose/extract")
+def pose_extract(req: PoseExtractRequest):
+    """DWPose: pose JSON (normalized coords) + rendered skeleton + overlay on the input."""
+    try:
+        img = b64_to_image(req.image_b64)
+    except Exception as e:
+        raise HTTPException(422, f"could not decode image: {e}")
+    t0 = time.time()
+    try:
+        with mm.use(pose_stage.NAME, job="pose:extract") as dw:
+            pose = dw.extract(img, max_people=req.max_people)
+    except InsufficientMemory as e:
+        raise HTTPException(507, str(e))
+    return {"pose": pose, "summary": pose_stage.visible_summary(pose),
+            "skeleton_png_b64": image_to_b64_png(pose_stage.render(pose)),
+            "overlay_png_b64": image_to_b64_png(pose_stage.render(pose, background=img)),
+            "seconds": round(time.time() - t0, 2)}
+
+
+@app.post("/pose/render")
+def pose_render(req: PoseRenderRequest):
+    """Skeleton image from pose JSON (no model needed)."""
+    img = pose_stage.render(req.pose, req.width, req.height, hands=req.hands, face=req.face)
+    return {"png_b64": image_to_b64_png(img), "width": img.width, "height": img.height}
+
+
+class MatteRequest(BaseModel):
+    image_b64: str
+    method: Literal["birefnet", "qwen"] = "birefnet"
+    resolution: int = Field(2048, ge=512, le=2048, description="BiRefNet inference size")
+    prompt: str | None = Field(None, description="qwen method: what to extract (default: the person)")
+    seed: int = 0
+    decontaminate: bool = Field(True, description="birefnet: remove background colour from edge pixels")
+
+
+QWEN_EXTRACT = ("Extract {what} from the reference image onto a transparent background. Keep {what} exactly "
+                "unchanged: same pose, face, hair, clothing, colours, lighting and framing.")
+
+
+@app.post("/matte")
+def matte(req: MatteRequest):
+    """Background removal -> RGBA PNG. birefnet: alpha matte over the original pixels (exact).
+    qwen: Qwen-Image-2.1 native RGBA re-render of the subject (an edit; pixels may change)."""
+    try:
+        img = b64_to_image(req.image_b64)
+    except Exception as e:
+        raise HTTPException(422, f"could not decode image: {e}")
+    t0 = time.time()
+    try:
+        if req.method == "birefnet":
+            with mm.use(matte_stage.NAME, job="matte") as m:
+                out, meta = m.cutout(img, req.resolution, decontaminate=req.decontaminate)
+        else:
+            what = req.prompt or "the person"
+            w, h = img.width // 32 * 32, img.height // 32 * 32
+            with mm.use("qwen21-turbo", job="matte:qwen") as engine:
+                out, meta = engine.generate(prompt=QWEN_EXTRACT.format(what=what), negative_prompt=None,
+                                            references=[img], width=w, height=h, steps=None, seed=req.seed,
+                                            true_cfg_scale=1.0, rgba=True)
+            meta = {"method": "qwen_native_rgba", **{k: meta[k] for k in ("seconds", "gpu_seconds", "alpha", "model")
+                                                    if k in meta}}
+    except InsufficientMemory as e:
+        raise HTTPException(507, str(e))
+    meta["wall_seconds"] = round(time.time() - t0, 2)
+    return {"png_b64": image_to_b64_png(out), "meta": meta}
+
+
+class RefineRequest(BaseModel):
+    image_b64: str
+    identity_b64: str | None = Field(None, description="identity reference (faces are matched to it)")
+    regions: list[Literal["face", "hands"]] = Field(default_factory=lambda: ["face", "hands"])
+    style: str = ""
+    seed: int = 0
+
+
+@app.post("/refine")
+def refine(req: RefineRequest):
+    """Face / hand detail restoration on DWPose-located regions (Qwen-Image-2.1 edit + feathered paste)."""
+    try:
+        img = b64_to_image(req.image_b64)
+        ident = b64_to_image(req.identity_b64) if req.identity_b64 else None
+    except Exception as e:
+        raise HTTPException(422, f"could not decode image: {e}")
+    t0 = time.time()
+    try:
+        with mm.use(["qwen21-turbo", pose_stage.NAME], job="refine", exclusive=True) as (engine, dw):
+            out, overlay, regs = refine_stage.refine(engine, dw, img, kinds=req.regions, identity=ident,
+                                                     style=req.style, seed=req.seed)
+    except InsufficientMemory as e:
+        raise HTTPException(507, str(e))
+    except Exception as e:
+        log.exception("refine failed")
+        raise HTTPException(500, f"{type(e).__name__}: {e}")
+    return {"png_b64": image_to_b64_png(out), "overlay_png_b64": image_to_b64_png(overlay), "regions": regs,
+            "meta": {"gpu_seconds": round(sum(r.get("gpu_seconds") or 0 for r in regs), 2),
+                     "wall_seconds": round(time.time() - t0, 2)}}
+
+
+class IdentityRequest(BaseModel):
+    image_b64: str
+    select: str = Field("largest", description="which person: largest | left | right | center | index")
+
+
+@app.post("/identity/analyze")
+def identity_analyze(req: IdentityRequest):
+    """Mode B identity: people found, chosen person's face crop and figure cutout (on light grey), warnings."""
+    try:
+        img = b64_to_image(req.image_b64)
+    except Exception as e:
+        raise HTTPException(422, f"could not decode image: {e}")
+    t0 = time.time()
+    try:
+        with mm.use([pose_stage.NAME, matte_stage.NAME], job="identity:analyze") as (dw, matter):
+            r = identity_stage.analyze(dw, matter, img, req.select)
+    except InsufficientMemory as e:
+        raise HTTPException(507, str(e))
+    return {"face_png_b64": image_to_b64_png(r["face"]) if r["face"] else None,
+            "figure_png_b64": image_to_b64_png(r["figure"]) if r["figure"] else None,
+            "info": r["info"], "warnings": r["warnings"], "seconds": round(time.time() - t0, 2)}
 
 
 @app.post("/llm/chat")

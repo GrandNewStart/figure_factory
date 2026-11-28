@@ -94,16 +94,19 @@ def tokens(w: int, h: int) -> int:
 
 
 def estimate_peak_gb(mode: str, out_wh: tuple[int, int], ref_whs: list[tuple[int, int]],
-                     extra_resident_gb: float = 0.0) -> dict:
+                     extra_resident_gb: float = 0.0, control: bool = False) -> dict:
     """Estimated VRAM peaks (GiB) for one job. Coefficients come from tools/probe_refs.py."""
     c = config.QWEN21_VRAM
     out_t = tokens(*out_wh)
     ref_t = sum(tokens(*wh) for wh in ref_whs)
-    resident = c["resident"] + extra_resident_gb
+    resident = c["resident"] + extra_resident_gb + (config.CONTROL_RESIDENT_GB if control else 0.0)
     act = c["act_per_token"] * (out_t + ref_t)
+    if control:  # parallel control stream + 16 stacked skips over the whole joint sequence
+        act += c["control_act_per_token"] * (out_t + ref_t)
     kv = c["kv_per_token"] * ref_t if mode == "standard" else 0.0
     denoise = resident + c["denoise_fixed"] + act + kv
-    decode = resident + c["decode_fixed"] + c["decode_per_token"] * out_t
+    # the ControlNet is released at the end of denoising, so decode never pays for it
+    decode = c["resident"] + extra_resident_gb + c["decode_fixed"] + c["decode_per_token"] * out_t
     encode = resident + c["encode_fixed"] + c["encode_per_ref_token"] * ref_t
     return {"encode_gb": round(encode, 2), "denoise_gb": round(denoise, 2), "decode_gb": round(decode, 2),
             "peak_gb": round(max(encode, denoise, decode), 2), "out_tokens": out_t, "ref_tokens": ref_t}
@@ -132,7 +135,7 @@ class Qwen21Engine:
 
     # -- one job --------------------------------------------------------------------------------
     def plan(self, references: list[Image.Image], width: int | None, height: int | None,
-             ref_resolution: int, mode: str) -> dict:
+             ref_resolution: int, mode: str, control: bool = False) -> dict:
         ref_whs = [fit_area(ref_resolution, r.width / r.height) for r in references]
         if width and height:
             out_wh = (width, height)
@@ -140,31 +143,37 @@ class Qwen21Engine:
             out_wh = fit_area(1024, references[-1].width / references[-1].height)
         else:
             out_wh = (1024, 1024)
-        estimates = {m: estimate_peak_gb(m, out_wh, ref_whs) for m in MODES}
-        fits = [m for m in MODES if estimates[m]["peak_gb"] <= config.VRAM_BUDGET_GB]
+        modes = ("no_kv_cache",) if control else MODES  # ControlNet needs the full joint stream every step
+        estimates = {m: estimate_peak_gb(m, out_wh, ref_whs, control=control) for m in modes}
+        fits = [m for m in modes if estimates[m]["peak_gb"] <= config.VRAM_BUDGET_GB]
         if mode == "auto":
             if not fits:
-                raise JobTooLarge(estimates, self.max_ref_resolution(references, out_wh))
+                raise JobTooLarge(estimates, self.max_ref_resolution(references, out_wh, control))
             chosen = fits[0]
         else:
-            chosen = mode
+            chosen = "no_kv_cache" if control else mode
         return {"out_wh": out_wh, "ref_whs": ref_whs, "mode": chosen, "estimates": estimates}
 
-    def max_ref_resolution(self, references: list[Image.Image], out_wh: tuple[int, int]) -> int | None:
+    def max_ref_resolution(self, references: list[Image.Image], out_wh: tuple[int, int],
+                           control: bool = False) -> int | None:
         """Largest ref_resolution (multiple of 64) at which the job fits in no_kv_cache mode."""
         for res in range(1536, 255, -64):
             whs = [fit_area(res, r.width / r.height) for r in references]
-            if estimate_peak_gb("no_kv_cache", out_wh, whs)["peak_gb"] <= config.VRAM_BUDGET_GB:
+            if estimate_peak_gb("no_kv_cache", out_wh, whs, control=control)["peak_gb"] <= config.VRAM_BUDGET_GB:
                 return res
         return None
 
     def generate(self, *, prompt: str, negative_prompt: str | None, references: list[Image.Image],
                  width: int | None, height: int | None, steps: int | None, seed: int | None,
                  true_cfg_scale: float, rgba: bool, ref_resolution: int = config.DEFAULT_REF_RESOLUTION,
-                 mode: str = "auto") -> tuple[Image.Image, dict]:
+                 mode: str = "auto", control=None, control_image: Image.Image | None = None,
+                 control_scale: float = 1.0, on_denoise_end=None) -> tuple[Image.Image, dict]:
         steps = steps or config.QWEN21_DEFAULT_STEPS[self.variant]
         seed = seed if seed is not None else random.randrange(2**31)
-        plan = self.plan(references, width, height, ref_resolution, mode)
+        use_control = control is not None and control_image is not None
+        plan = self.plan(references, width, height, ref_resolution, mode, control=use_control)
+        self._control = (control, control_image, control_scale) if use_control else None
+        self._on_denoise_end = on_denoise_end
         full_prompt = f"{RGBA_PREFIX}{prompt.strip()}{RGBA_SUFFIX}" if rgba else prompt
 
         attempts, img, run = [], None, None
@@ -205,6 +214,7 @@ class Qwen21Engine:
             "vram_mode": attempts[-1]["mode"],
             "vram_attempts": attempts,
             "vram_estimate": plan["estimates"][attempts[-1]["mode"]],
+            "control": {"scale": control_scale, "size": list(control_image.size)} if use_control else None,
             **run,
         }
         if rgba:
@@ -220,9 +230,25 @@ class Qwen21Engine:
                 marks["denoise_peak"] = torch.cuda.max_memory_allocated()
                 marks["denoise_end"] = time.time()
                 _free_kv_caches()  # references' KV cache is not needed for decode
+                ctl = getattr(self, "_control", None)
+                if ctl is not None:  # control skips are not needed for decode either
+                    ctl[0].state.hints = []
+                    ctl[0].state.context = None
+                if getattr(self, "_on_denoise_end", None):
+                    self._on_denoise_end()  # e.g. release the ControlNet before the VAE decode peak
+                torch.cuda.empty_cache()
+                torch.cuda.reset_peak_memory_stats()
                 torch.cuda.reset_peak_memory_stats()
             return kw
 
+        ctrl = getattr(self, "_control", None)
+        if ctrl is not None:
+            from services.stages import controlnet as cn
+
+            controller, cimg, cscale = ctrl
+            controller.attach(self.pipe.transformer)
+            controller.state.context = cn.build_context(self.pipe, cimg, out_wh[0], out_wh[1])
+            controller.state.scale = cscale
         kwargs = dict(prompt=prompt, num_inference_steps=steps, true_cfg_scale=cfg,
                       generator=torch.Generator("cpu").manual_seed(seed),
                       width=out_wh[0], height=out_wh[1], output_resolution=ref_resolution,
@@ -255,6 +281,8 @@ class Qwen21Engine:
         finally:
             del self.pipe.encode_prompt  # drop the instance override, back to the class method
             _live_caches.clear()
+            if ctrl is not None:
+                controller.state.context, controller.state.hints = None, []
         t1 = time.time()
         return img, {
             "gpu_seconds": round(t1 - t0, 2),

@@ -114,6 +114,10 @@ class ModelManager:
         del l
         gc.collect()
         torch.cuda.empty_cache()
+        # Pinned (page-locked) CPU memory is kept by PyTorch's host caching allocator after the tensors are
+        # freed; without this, unloading the 22GB text encoder returned no RAM (2026-11-28).
+        if hasattr(torch._C, "_host_emptyCache"):
+            torch._C._host_emptyCache()
 
     def _make_room(self, spec: ModelSpec, protect: set[str]) -> None:
         need_vram = spec.load_peak_gb or spec.resident_gb
@@ -152,7 +156,18 @@ class ModelManager:
         t0, ram0 = time.time(), self._ram_available()
         log.info("loading %s (VRAM %.1fGB while loading, RAM %.1fGB; available RAM %.1fGB)", name,
                  spec.load_peak_gb or spec.resident_gb, spec.ram_gb + spec.ram_load_peak_gb, ram0)
-        obj = spec.loader(self)
+        try:
+            obj = spec.loader(self)
+        except torch.OutOfMemoryError:
+            # Accounting can be wrong (fragmentation, a reference that kept memory alive): free everything
+            # this job doesn't need and retry once.
+            log.warning("OOM loading %s with %.1fGB allocated; evicting all unprotected models and retrying",
+                        name, torch.cuda.memory_allocated() / GB)
+            gc.collect()
+            torch.cuda.empty_cache()
+            for victim in [v for v in self.loaded if v not in protect]:
+                self._evict(victim)
+            obj = spec.loader(self)
         gc.collect()
         torch.cuda.empty_cache()
         self.loaded[name] = _Loaded(obj, spec)
@@ -162,18 +177,31 @@ class ModelManager:
         return obj
 
     @contextmanager
-    def use(self, name: str, job: str = ""):
-        """Hold the GPU for one job using model `name` (and its dependencies)."""
+    def use(self, name: str | list[str], job: str = "", exclusive: bool = False):
+        """Hold the GPU for one job using model `name` (or several models, yielded as a list).
+        exclusive: first unload every model the job doesn't need. Per-job VRAM estimates only count the
+        job's own models, so big jobs must not share the GPU with leftovers (e.g. DWPose, BiRefNet)."""
+        names = [name] if isinstance(name, str) else list(name)
         with self._waiting_lock:
             self._waiting += 1
         with self.gpu_lock:
             with self._waiting_lock:
                 self._waiting -= 1
-            self.current_job = job or name
+            self.current_job = job or ",".join(names)
             try:
-                yield self._ensure(name)
+                protect = set().union(*(self._closure(n) for n in names))
+                if exclusive:
+                    for victim in [v for v in self.loaded if v not in protect and self.loaded[v].spec.resident_gb > 0]:
+                        self._evict(victim)
+                objs = [self._ensure(n, protect) for n in names]
+                yield objs[0] if isinstance(name, str) else objs
             finally:
                 self.current_job = None
+
+    def evict(self, name: str) -> None:
+        """Unload one model now (callable from inside a job holding the GPU lock)."""
+        with self.gpu_lock:
+            self._evict(name)
 
     def unload_all(self) -> None:
         with self.gpu_lock:

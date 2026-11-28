@@ -10,7 +10,9 @@ HOST = os.environ.get("VF_HOST", "127.0.0.1")  # bind address; set VF_HOST to th
 PORT = int(os.environ.get("VF_PORT", "8000"))
 
 # VRAM budget the ModelManager plans against (RTX 5060 Ti: 15.48 GiB usable).
-VRAM_BUDGET_GB = float(os.environ.get("VF_VRAM_BUDGET_GB", "15.0"))
+# 14.5 (not 15.0): the CUDA context and allocator fragmentation take ~0.5-1GB of the 15.48GB card.
+# At 15.0, a job estimated at 14.98GB ran out of memory (2026-11-28).
+VRAM_BUDGET_GB = float(os.environ.get("VF_VRAM_BUDGET_GB", "14.5"))
 
 QWEN21 = {
     "base": MODELS_DIR / "Qwen__Qwen-Image-2.1",
@@ -46,12 +48,17 @@ QWEN21_VRAM = {
     "kv_per_token": 0.000492,         # reference KV cache (theory: 32 x 2 x 4096 x 2B = 0.000488)
     "decode_fixed": 3.7,              # 768px-tiled VAE decode at 1024² (KV cache already freed)
     "decode_per_token": 0.0,          # flat 11.0GB total from 1024² to 2048² (tiled), probe_refs --sizes
+    "control_act_per_token": 0.00022, # control stream + skips; fitted from 1 ref@768 + 896x1152 run (denoise 13.93GB)
 }
 
 # Native RGBA output carries faint alpha noise (most background pixels at alpha 1-4).
 ALPHA_NOISE_FLOOR = 8
 
 MAX_SIDE = 2048
+
+# ControlNet-Union (pose/depth/...). bf16 7.0GB on disk -> FP8 control blocks ~3.6GB on GPU.
+CONTROL_RESIDENT_GB = 3.7
+CONTROL_LOAD_PEAK_GB = 4.3   # block-by-block load + quantize
 
 # Local planner LLM. Measured 2026-11-28 (tools/probe_llm.py): FP8 load 9.9s, VRAM 10.7GB resident,
 # 11.05GB peak with one 1024² image; RAM +0.4GB while loading (mmap -> GPU). Without the
