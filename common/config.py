@@ -25,6 +25,23 @@ QWEN21_RESIDENT_GB = 7.3
 QWEN21_LOAD_PEAK_GB = 14.5
 QWEN21_VAE_TILE = 768
 
+# References are resized to this side² area before encoding (see PIPELINE_PLAN.md "VRAM strategy").
+DEFAULT_REF_RESOLUTION = 768
+
+# VRAM estimator coefficients (GiB; tokens = (w/16)*(h/16)).
+# Fitted 2026-11-28 from tools/probe_refs.py (19 runs, 0-5 refs x 512/768/1024, kv on/off, out 1024²);
+# every per-token coefficient was linear to within ±0.000002 across the grid.
+QWEN21_VRAM = {
+    "resident": 7.3,                  # FP8 transformer + VAE on GPU
+    "encode_fixed": 1.18,             # streamed text-encoder layers + text activations
+    "encode_per_ref_token": 0.000252, # text encoder's vision tower on the reference images
+    "denoise_fixed": 0.0,
+    "act_per_token": 0.000245,        # transformer activations over output + reference tokens
+    "kv_per_token": 0.000492,         # reference KV cache (theory: 32 x 2 x 4096 x 2B = 0.000488)
+    "decode_fixed": 3.7,              # 768px-tiled VAE decode at 1024² (KV cache already freed)
+    "decode_per_token": 0.0,          # flat 11.0GB total from 1024² to 2048² (tiled), probe_refs --sizes
+}
+
 # Native RGBA output carries faint alpha noise (most background pixels at alpha 1-4).
 ALPHA_NOISE_FLOOR = 8
 

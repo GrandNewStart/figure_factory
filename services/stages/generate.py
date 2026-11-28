@@ -1,14 +1,25 @@
 """Qwen-Image-2.1 generation engine (text-to-image and reference-image editing).
 
-Memory layout (validated by tools/probe_qwen21.py):
+Memory layout (validated by tools/probe_qwen21.py, see PIPELINE_PLAN.md "VRAM strategy"):
 - Text encoder (Qwen3-VL, 17.5GB bf16) lives in CPU RAM and is streamed to the GPU layer by layer
-  (diffusers group offloading). It is shared by the base and turbo variants (same weights).
-- Transformer is loaded in bf16, then quantized to FP8 (dynamic activation, per-row) on the GPU.
-- VAE stays on the GPU and decodes in 768px tiles.
+  (diffusers group offloading). Shared by the base and turbo variants (same weights).
+- Transformer: bf16 -> FP8 (torchao dynamic activation, per-row), resident on GPU (6.6GB).
+- VAE resident on GPU, decodes in 768px tiles.
+
+Per-job VRAM policy:
+- References are resized to `ref_resolution`² area (default 768) independently of the output size.
+- The reference KV cache is freed at the end of the last denoising step, before VAE decode.
+- Modes: standard -> no_kv_cache. `auto` picks the cheapest mode whose estimated peak fits the
+  budget and retries in no_kv_cache on OOM. If neither fits, the job is refused (JobTooLarge)
+  with the largest ref_resolution that would fit.
+- A transformer-streaming mode was tried and removed (2026-11-28): with the text encoder already
+  pinned in RAM (17.5GB of 30GB), pinning the transformer as well froze the workstation.
 """
 from __future__ import annotations
 
+import gc
 import logging
+import math
 import random
 import threading
 import time
@@ -25,11 +36,83 @@ log = logging.getLogger("vf.generate")
 
 RGBA_PREFIX = "This is an RGBA image with transparency. "
 RGBA_SUFFIX = " The image has alpha channel and the background is transparent."
+MODES = ("standard", "no_kv_cache")
+GB = 1024**3
+PATCH = 16  # one transformer token per 16x16 pixel tile
 
 _te_lock = threading.Lock()
 _shared: dict = {}
 
 
+# ---- KV cache tracking (so it can be freed before VAE decode) ------------------------------------
+_live_caches: list = []
+
+
+def _install_kv_tracking() -> None:
+    import diffusers.pipelines.qwenimage21.pipeline_qwenimage21 as pmod
+    from diffusers.models.transformers.transformer_qwenimage21 import QwenImage21KVCache
+
+    if getattr(pmod.QwenImage21KVCache, "_vf_tracking", False):
+        return
+
+    class TrackingKVCache(QwenImage21KVCache):
+        _vf_tracking = True
+
+        def __init__(self, num_layers: int):
+            super().__init__(num_layers)
+            _live_caches.append(self)
+
+    pmod.QwenImage21KVCache = TrackingKVCache
+
+
+def _free_kv_caches() -> None:
+    from diffusers.models.transformers.transformer_qwenimage21 import QwenImage21KVLayerCache
+
+    for c in _live_caches:
+        c.layer_caches = [QwenImage21KVLayerCache() for _ in c.layer_caches]
+    _live_caches.clear()
+
+
+class JobTooLarge(Exception):
+    def __init__(self, estimates: dict, max_ref_resolution: int | None):
+        self.estimates = estimates
+        self.max_ref_resolution = max_ref_resolution
+        super().__init__(
+            f"estimated peak {estimates['no_kv_cache']['peak_gb']}GB exceeds the {config.VRAM_BUDGET_GB}GB budget "
+            f"even without KV cache; "
+            + (f"retry with ref_resolution <= {max_ref_resolution}" if max_ref_resolution
+               else "use fewer reference images or a smaller output"))
+
+
+# ---- sizing helpers ------------------------------------------------------------------------------
+def fit_area(area_side: int, ratio: float) -> tuple[int, int]:
+    """Same rounding the pipeline uses (calculate_dimensions): w*h ≈ side², multiples of 32."""
+    w = math.sqrt(area_side * area_side * ratio)
+    h = w / ratio
+    return round(w / 32) * 32, round(h / 32) * 32
+
+
+def tokens(w: int, h: int) -> int:
+    return (w // PATCH) * (h // PATCH)
+
+
+def estimate_peak_gb(mode: str, out_wh: tuple[int, int], ref_whs: list[tuple[int, int]],
+                     extra_resident_gb: float = 0.0) -> dict:
+    """Estimated VRAM peaks (GiB) for one job. Coefficients come from tools/probe_refs.py."""
+    c = config.QWEN21_VRAM
+    out_t = tokens(*out_wh)
+    ref_t = sum(tokens(*wh) for wh in ref_whs)
+    resident = c["resident"] + extra_resident_gb
+    act = c["act_per_token"] * (out_t + ref_t)
+    kv = c["kv_per_token"] * ref_t if mode == "standard" else 0.0
+    denoise = resident + c["denoise_fixed"] + act + kv
+    decode = resident + c["decode_fixed"] + c["decode_per_token"] * out_t
+    encode = resident + c["encode_fixed"] + c["encode_per_ref_token"] * ref_t
+    return {"encode_gb": round(encode, 2), "denoise_gb": round(denoise, 2), "decode_gb": round(decode, 2),
+            "peak_gb": round(max(encode, denoise, decode), 2), "out_tokens": out_t, "ref_tokens": ref_t}
+
+
+# ---- model loading -------------------------------------------------------------------------------
 def _text_encoder():
     """Load the shared text encoder + processor once (CPU-resident, streamed to GPU)."""
     with _te_lock:
@@ -53,34 +136,59 @@ class Qwen21Engine:
     variant: str
     pipe: object
 
+    # -- one job --------------------------------------------------------------------------------
+    def plan(self, references: list[Image.Image], width: int | None, height: int | None,
+             ref_resolution: int, mode: str) -> dict:
+        ref_whs = [fit_area(ref_resolution, r.width / r.height) for r in references]
+        if width and height:
+            out_wh = (width, height)
+        elif references:  # match the last reference's aspect ratio at a 1024² area (pipeline default)
+            out_wh = fit_area(1024, references[-1].width / references[-1].height)
+        else:
+            out_wh = (1024, 1024)
+        estimates = {m: estimate_peak_gb(m, out_wh, ref_whs) for m in MODES}
+        fits = [m for m in MODES if estimates[m]["peak_gb"] <= config.VRAM_BUDGET_GB]
+        if mode == "auto":
+            if not fits:
+                raise JobTooLarge(estimates, self.max_ref_resolution(references, out_wh))
+            chosen = fits[0]
+        else:
+            chosen = mode
+        return {"out_wh": out_wh, "ref_whs": ref_whs, "mode": chosen, "estimates": estimates}
+
+    def max_ref_resolution(self, references: list[Image.Image], out_wh: tuple[int, int]) -> int | None:
+        """Largest ref_resolution (multiple of 64) at which the job fits in no_kv_cache mode."""
+        for res in range(1536, 255, -64):
+            whs = [fit_area(res, r.width / r.height) for r in references]
+            if estimate_peak_gb("no_kv_cache", out_wh, whs)["peak_gb"] <= config.VRAM_BUDGET_GB:
+                return res
+        return None
+
     def generate(self, *, prompt: str, negative_prompt: str | None, references: list[Image.Image],
                  width: int | None, height: int | None, steps: int | None, seed: int | None,
-                 true_cfg_scale: float, rgba: bool) -> tuple[Image.Image, dict]:
+                 true_cfg_scale: float, rgba: bool, ref_resolution: int = config.DEFAULT_REF_RESOLUTION,
+                 mode: str = "auto") -> tuple[Image.Image, dict]:
         steps = steps or config.QWEN21_DEFAULT_STEPS[self.variant]
         seed = seed if seed is not None else random.randrange(2**31)
+        plan = self.plan(references, width, height, ref_resolution, mode)
         full_prompt = f"{RGBA_PREFIX}{prompt.strip()}{RGBA_SUFFIX}" if rgba else prompt
-        kwargs = dict(
-            prompt=full_prompt,
-            num_inference_steps=steps,
-            generator=torch.Generator("cpu").manual_seed(seed),
-            true_cfg_scale=true_cfg_scale,
-        )
-        if negative_prompt:
-            kwargs["negative_prompt"] = negative_prompt
-        if references:
-            kwargs["image"] = references
-        if width and height:
-            kwargs.update(width=width, height=height)
-        elif not references:
-            kwargs.update(width=1024, height=1024)
 
-        torch.cuda.reset_peak_memory_stats()
-        t0 = time.time()
-        with torch.inference_mode():
-            img = self.pipe(**kwargs).images[0]
-        torch.cuda.synchronize()
-        elapsed = time.time() - t0
-
+        attempts, img, run = [], None, None
+        order = list(MODES[MODES.index(plan["mode"]):])
+        for i, m in enumerate(order):
+            try:
+                img, run = self._run(m, full_prompt, negative_prompt, references, plan["out_wh"],
+                                     ref_resolution, steps, seed, true_cfg_scale)
+                attempts.append({"mode": m, "ok": True})
+                break
+            except torch.OutOfMemoryError:
+                _free_kv_caches()
+                gc.collect()
+                torch.cuda.empty_cache()
+                attempts.append({"mode": m, "ok": False, "error": "OOM"})
+                log.warning("OOM in mode %s", m)
+                if mode != "auto" or i == len(order) - 1:
+                    raise
         if rgba:
             img = clean_alpha(img.convert("RGBA"), config.ALPHA_NOISE_FLOOR)
         else:
@@ -96,19 +204,82 @@ class Qwen21Engine:
             "height": img.height,
             "rgba": rgba,
             "n_references": len(references),
+            "ref_resolution": ref_resolution,
+            "ref_sizes": plan["ref_whs"],
             "prompt_sent": full_prompt,
-            "gpu_seconds": round(elapsed, 2),
-            "vram_peak_gb": round(torch.cuda.max_memory_allocated() / 1024**3, 2),
+            "vram_mode_requested": mode,
+            "vram_mode": attempts[-1]["mode"],
+            "vram_attempts": attempts,
+            "vram_estimate": plan["estimates"][attempts[-1]["mode"]],
+            **run,
         }
         if rgba:
             meta["alpha"] = alpha_stats(img)
         return img, meta
+
+    def _run(self, mode, prompt, negative_prompt, references, out_wh, ref_resolution, steps, seed, cfg):
+        marks = {}
+
+        def on_step_end(pipe, i, t, kw):
+            if i == pipe.num_timesteps - 1:
+                torch.cuda.synchronize()
+                marks["denoise_peak"] = torch.cuda.max_memory_allocated()
+                marks["denoise_end"] = time.time()
+                _free_kv_caches()  # references' KV cache is not needed for decode
+                torch.cuda.reset_peak_memory_stats()
+            return kw
+
+        kwargs = dict(prompt=prompt, num_inference_steps=steps, true_cfg_scale=cfg,
+                      generator=torch.Generator("cpu").manual_seed(seed),
+                      width=out_wh[0], height=out_wh[1], output_resolution=ref_resolution,
+                      use_kv_cache=(mode == "standard"), callback_on_step_end=on_step_end)
+        if negative_prompt:
+            kwargs["negative_prompt"] = negative_prompt
+        if references:
+            kwargs["image"] = references
+
+        orig_encode = self.pipe.encode_prompt
+
+        def encode_and_mark(*a, **k):
+            out = orig_encode(*a, **k)
+            torch.cuda.synchronize()
+            marks["encode_peak"] = max(marks.get("encode_peak", 0), torch.cuda.max_memory_allocated())
+            marks["encode_end"] = time.time()
+            torch.cuda.reset_peak_memory_stats()
+            return out
+
+        _live_caches.clear()
+        gc.collect()
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats()
+        t0 = time.time()
+        self.pipe.encode_prompt = encode_and_mark
+        try:
+            with torch.inference_mode():
+                img = self.pipe(**kwargs).images[0]
+            torch.cuda.synchronize()
+        finally:
+            del self.pipe.encode_prompt  # drop the instance override, back to the class method
+            _live_caches.clear()
+        t1 = time.time()
+        return img, {
+            "gpu_seconds": round(t1 - t0, 2),
+            "encode_seconds": round(marks.get("encode_end", t0) - t0, 2),
+            "denoise_seconds": round(marks.get("denoise_end", t1) - marks.get("encode_end", t0), 2),
+            "decode_seconds": round(t1 - marks.get("denoise_end", t1), 2),
+            "vram_peak_encode_gb": round(marks.get("encode_peak", 0) / GB, 2),
+            "vram_peak_denoise_gb": round(marks.get("denoise_peak", 0) / GB, 2),
+            "vram_peak_decode_gb": round(torch.cuda.max_memory_allocated() / GB, 2),
+            "vram_peak_gb": round(max(marks.get("encode_peak", 0), marks.get("denoise_peak", 0),
+                                      torch.cuda.max_memory_allocated()) / GB, 2),
+        }
 
 
 def _load(variant: str) -> Qwen21Engine:
     from diffusers import QwenImage21Pipeline, QwenImage21Transformer2DModel
     from torchao.quantization import Float8DynamicActivationFloat8WeightConfig, PerRow, quantize_
 
+    _install_kv_tracking()
     te, processor = _text_encoder()
     path = config.QWEN21[variant]
     tf = QwenImage21Transformer2DModel.from_pretrained(path / "transformer", torch_dtype=torch.bfloat16)

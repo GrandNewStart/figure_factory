@@ -51,6 +51,9 @@ class GenerateRequest(BaseModel):
     seed: int | None = Field(None, ge=0, lt=2**31)
     true_cfg_scale: float = Field(1.0, ge=1.0, le=10.0)
     rgba: bool = Field(False, description="Generate with a transparent background (native RGBA)")
+    ref_resolution: int = Field(config.DEFAULT_REF_RESOLUTION, ge=256, le=1536,
+                                description="References are resized to this side² area before encoding")
+    vram_mode: Literal["auto", "standard", "no_kv_cache"] = "auto"
 
 
 class GenerateResponse(BaseModel):
@@ -97,7 +100,12 @@ def generate(req: GenerateRequest):
                 prompt=req.prompt, negative_prompt=req.negative_prompt, references=refs,
                 width=req.width, height=req.height, steps=req.steps, seed=req.seed,
                 true_cfg_scale=req.true_cfg_scale, rgba=req.rgba,
+                ref_resolution=req.ref_resolution, mode=req.vram_mode,
             )
+    except gen_stage.JobTooLarge as e:
+        log.info("[%s] refused: %s", call_id, e)
+        raise HTTPException(413, {"error": str(e), "max_ref_resolution": e.max_ref_resolution,
+                                  "estimates": e.estimates})
     except Exception as e:
         import torch
         if isinstance(e, torch.OutOfMemoryError):
@@ -107,8 +115,8 @@ def generate(req: GenerateRequest):
         log.exception("[%s] failed", call_id)
         raise HTTPException(500, f"{type(e).__name__}: {e}")
     meta["wall_seconds"] = round(time.time() - t0, 2)
-    log.info("[%s] done in %.1fs (gpu %.1fs, peak %.1fGB)", call_id, meta["wall_seconds"],
-             meta["gpu_seconds"], meta["vram_peak_gb"])
+    log.info("[%s] done in %.1fs (gpu %.1fs, mode %s, peak %.1fGB est %.1fGB)", call_id, meta["wall_seconds"],
+             meta["gpu_seconds"], meta["vram_mode"], meta["vram_peak_gb"], meta["vram_estimate"]["peak_gb"])
     return GenerateResponse(call_id=call_id, image_png_b64=image_to_b64_png(img), meta=meta)
 
 
