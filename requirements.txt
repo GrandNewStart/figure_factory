@@ -1,0 +1,21 @@
+# torch/torchvision come from https://download.pytorch.org/whl/cu130 ; diffusers from git main (QwenImage21Pipeline)
+accelerate==1.16.0
+bitsandbytes==0.50.2
+diffusers @ git+https://github.com/huggingface/diffusers@509b7658e8d99a811050f26ce4ed0a40b65ccfee
+fastapi==0.165.0
+huggingface_hub==2.5.0
+numpy==2.5.4
+nvidia-ml-py==13.615.71
+onnxruntime-gpu==1.32.0
+opencv-python-headless==5.1.0.95
+pillow==13.0.0
+psutil==7.2.2
+pydantic==2.14.4
+python-multipart==0.0.34
+safetensors==0.8.0
+torch==2.14.1+cu130
+torchao==0.18.0
+torchvision==0.29.1+cu130
+transformers==5.24.1
+ultralytics==8.4.220
+uvicorn==0.54.0

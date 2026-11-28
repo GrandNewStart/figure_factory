@@ -1,0 +1,17 @@
+[Unit]
+Description=Vision Factory GPU API (FastAPI on Tailscale IP :8000)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Desktop/vision_factory_services
+ExecStart=%h/Desktop/vision_factory_services/.venv/bin/python -m services.api
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+# Tailscale IP may not be bound yet right after boot; keep retrying.
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
