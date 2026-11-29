@@ -64,10 +64,16 @@ class ControlNet(nn.Module):
 
 @dataclass
 class ControlState:
-    """Per-job control input, set by the engine around one pipeline call."""
-    context: torch.Tensor | None = None   # (B, target_tokens, 129)
-    scale: float = 1.0
+    """Per-job control input, set by the engine around one pipeline call.
+    contexts: [(control context (B, target_tokens, 129), scale)], e.g. an OpenPose skeleton and a depth map.
+    Each runs its own pass through the 16 control blocks; the skips are summed (weighted) into `hints`."""
+    contexts: list = field(default_factory=list)   # [(context, scale, end_fraction)]
     hints: list = field(default_factory=list)
+    progress: float = 0.0                          # fraction of denoising steps done (set by the engine)
+
+    @property
+    def active(self) -> bool:
+        return bool(self.contexts)
 
 
 class Controller:
@@ -97,31 +103,42 @@ class Controller:
 
     def _pre_block0(self, module, args, kwargs):
         st = self.state
-        if st.context is None:
+        if not st.active:
             return None
         x = kwargs["hidden_states"] if "hidden_states" in kwargs else args[0]
         if kwargs.get("kv_cache_mode") is not None:
             raise RuntimeError("ControlNet requires use_kv_cache=False")
         block_kw = {k: kwargs.get(k) for k in ("modulation", "rotary_emb", "attention_mask", "target_token_mask",
                                               "segments", "key_valid")}
-        ctx = st.context.to(device=x.device, dtype=x.dtype)
-        if ctx.shape[0] != x.shape[0]:
-            ctx = ctx.expand(x.shape[0], -1, -1)
-        t = ctx.shape[1]
-        c = torch.zeros_like(x)
-        c[:, -t:] = self.net.control_img_in(ctx)  # target image tokens are the tail of the joint sequence
-        skips: list = []
-        for blk in self.net.control_blocks:
-            c = blk.run(c, x, skips, **block_kw)
-        st.hints = skips
+        total = None
+        for context, scale, end in st.contexts:  # passes run one after another; only the running sum is kept
+            if st.progress >= end:                # e.g. depth guides the layout in the first steps only
+                continue
+            ctx = context.to(device=x.device, dtype=x.dtype)
+            if ctx.shape[0] != x.shape[0]:
+                ctx = ctx.expand(x.shape[0], -1, -1)
+            t = ctx.shape[1]
+            c = torch.zeros_like(x)
+            c[:, -t:] = self.net.control_img_in(ctx)  # target image tokens are the tail of the joint sequence
+            skips: list = []
+            for blk in self.net.control_blocks:
+                c = blk.run(c, x, skips, **block_kw)
+            del c
+            if total is None:
+                total = [s.mul_(scale) for s in skips]
+            else:
+                for acc, s in zip(total, skips):
+                    acc.add_(s, alpha=scale)
+            del skips
+        st.hints = total or []
         return None
 
     def _make_add(self, j: int):
         def hook(module, args, output):
             st = self.state
-            if st.context is None or not st.hints:
+            if not st.active or not st.hints:
                 return output
-            return output + st.hints[j] * st.scale
+            return output + st.hints[j]  # scales were applied when the passes were summed
         return hook
 
 

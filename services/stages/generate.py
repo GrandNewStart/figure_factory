@@ -167,12 +167,15 @@ class Qwen21Engine:
                  width: int | None, height: int | None, steps: int | None, seed: int | None,
                  true_cfg_scale: float, rgba: bool, ref_resolution: int = config.DEFAULT_REF_RESOLUTION,
                  mode: str = "auto", control=None, control_image: Image.Image | None = None,
-                 control_scale: float = 1.0, on_denoise_end=None) -> tuple[Image.Image, dict]:
+                 control_scale: float = 1.0, extra_controls: list | None = None,
+                 on_denoise_end=None) -> tuple[Image.Image, dict]:
         steps = steps or config.QWEN21_DEFAULT_STEPS[self.variant]
         seed = seed if seed is not None else random.randrange(2**31)
         use_control = control is not None and control_image is not None
         plan = self.plan(references, width, height, ref_resolution, mode, control=use_control)
-        self._control = (control, control_image, control_scale) if use_control else None
+        # [(image, scale)]: the primary control (pose) plus any extra ones (e.g. a depth map)
+        controls = ([(control_image, control_scale, 1.0)] + list(extra_controls or [])) if use_control else []
+        self._control = (control, controls) if use_control else None
         self._on_denoise_end = on_denoise_end
         full_prompt = f"{RGBA_PREFIX}{prompt.strip()}{RGBA_SUFFIX}" if rgba else prompt
 
@@ -214,7 +217,9 @@ class Qwen21Engine:
             "vram_mode": attempts[-1]["mode"],
             "vram_attempts": attempts,
             "vram_estimate": plan["estimates"][attempts[-1]["mode"]],
-            "control": {"scale": control_scale, "size": list(control_image.size)} if use_control else None,
+            "control": {"scale": control_scale, "size": list(control_image.size),
+                        "extra": [{"scale": s, "end": e, "size": list(im.size)} for im, s, e in (extra_controls or [])]}
+            if use_control else None,
             **run,
         }
         if rgba:
@@ -225,6 +230,9 @@ class Qwen21Engine:
         marks = {}
 
         def on_step_end(pipe, i, t, kw):
+            ctl_ = getattr(self, "_control", None)
+            if ctl_ is not None:
+                ctl_[0].state.progress = (i + 1) / pipe.num_timesteps
             if i == pipe.num_timesteps - 1:
                 torch.cuda.synchronize()
                 marks["denoise_peak"] = torch.cuda.max_memory_allocated()
@@ -233,7 +241,7 @@ class Qwen21Engine:
                 ctl = getattr(self, "_control", None)
                 if ctl is not None:  # control skips are not needed for decode either
                     ctl[0].state.hints = []
-                    ctl[0].state.context = None
+                    ctl[0].state.contexts = []
                 if getattr(self, "_on_denoise_end", None):
                     self._on_denoise_end()  # e.g. release the ControlNet before the VAE decode peak
                 torch.cuda.empty_cache()
@@ -245,10 +253,11 @@ class Qwen21Engine:
         if ctrl is not None:
             from services.stages import controlnet as cn
 
-            controller, cimg, cscale = ctrl
+            controller, controls = ctrl
             controller.attach(self.pipe.transformer)
-            controller.state.context = cn.build_context(self.pipe, cimg, out_wh[0], out_wh[1])
-            controller.state.scale = cscale
+            controller.state.contexts = [(cn.build_context(self.pipe, im, out_wh[0], out_wh[1]), sc, end)
+                                         for im, sc, end in controls]
+            controller.state.progress = 0.0
         kwargs = dict(prompt=prompt, num_inference_steps=steps, true_cfg_scale=cfg,
                       generator=torch.Generator("cpu").manual_seed(seed),
                       width=out_wh[0], height=out_wh[1], output_resolution=ref_resolution,
@@ -282,7 +291,7 @@ class Qwen21Engine:
             del self.pipe.encode_prompt  # drop the instance override, back to the class method
             _live_caches.clear()
             if ctrl is not None:
-                controller.state.context, controller.state.hints = None, []
+                controller.state.contexts, controller.state.hints = [], []
         t1 = time.time()
         return img, {
             "gpu_seconds": round(t1 - t0, 2),

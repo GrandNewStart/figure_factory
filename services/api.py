@@ -63,6 +63,9 @@ class GenerateRequest(BaseModel):
     control_image: str | None = Field(None, description="base64 control image (OpenPose skeleton, depth, ...) "
                                                          "for the ControlNet; forces no_kv_cache mode")
     control_scale: float = Field(1.0, ge=0.0, le=2.0)
+    extra_controls: list["ControlSpec"] = Field(default_factory=list, max_length=2,
+                                                description="more control images (e.g. a depth map) with their own "
+                                                            "strengths; needs control_image")
 
 
 class ChatContent(BaseModel):
@@ -81,6 +84,16 @@ class ChatRequest(BaseModel):
     max_new_tokens: int = Field(2048, ge=1, le=16384)
     temperature: float = Field(0.0, ge=0.0, le=2.0)
     thinking: bool = False
+
+
+class ControlSpec(BaseModel):
+    image_b64: str
+    scale: float = Field(0.5, ge=0.0, le=2.0)
+    kind: str = Field("depth", description="informational: depth | pose | canny | ...")
+    end: float = Field(1.0, gt=0.0, le=1.0, description="apply only for this fraction of the denoising steps")
+
+
+GenerateRequest.model_rebuild()
 
 
 class GenerateResponse(BaseModel):
@@ -133,6 +146,7 @@ def generate(req: GenerateRequest):
     try:
         refs = [b64_to_image(r) for r in req.references]
         control_img = b64_to_image(req.control_image) if req.control_image else None
+        extras = [(b64_to_image(c.image_b64), c.scale, c.end) for c in req.extra_controls] if control_img is not None else []
     except Exception as e:
         raise HTTPException(422, f"could not decode image: {e}")
 
@@ -144,7 +158,7 @@ def generate(req: GenerateRequest):
             engine = models[0]
             img, meta = engine.generate(
                 control=models[1] if control_img is not None else None, control_image=control_img,
-                control_scale=req.control_scale,
+                control_scale=req.control_scale, extra_controls=extras,
                 # free the ControlNet's ~3.6GB before decode; it reloads (~6s) for the next control job
                 on_denoise_end=(lambda: mm.evict(cn_stage.NAME)) if control_img is not None else None,
                 prompt=req.prompt, negative_prompt=req.negative_prompt, references=refs,
@@ -183,6 +197,7 @@ class PoseRenderRequest(BaseModel):
     height: int | None = Field(None, ge=64, le=4096)
     hands: bool = True
     face: bool = True
+    background_b64: str | None = Field(None, description="draw over this image (review overlays)")
 
 
 @app.post("/pose/extract")
@@ -207,7 +222,8 @@ def pose_extract(req: PoseExtractRequest):
 @app.post("/pose/render")
 def pose_render(req: PoseRenderRequest):
     """Skeleton image from pose JSON (no model needed)."""
-    img = pose_stage.render(req.pose, req.width, req.height, hands=req.hands, face=req.face)
+    bg = b64_to_image(req.background_b64) if req.background_b64 else None
+    img = pose_stage.render(req.pose, req.width, req.height, hands=req.hands, face=req.face, background=bg)
     return {"png_b64": image_to_b64_png(img), "width": img.width, "height": img.height}
 
 
