@@ -274,6 +274,8 @@ class RefineRequest(BaseModel):
     regions: list[Literal["face", "hands"]] = Field(default_factory=lambda: ["face", "hands"])
     style: str = ""
     seed: int = 0
+    verify: bool = Field(True, description="ask the vision LLM whether each face/hand is really visible "
+                                           "before refining it (hidden parts are skipped)")
 
 
 @app.post("/refine")
@@ -285,18 +287,40 @@ def refine(req: RefineRequest):
     except Exception as e:
         raise HTTPException(422, f"could not decode image: {e}")
     t0 = time.time()
+    base = img.convert("RGB")
+    verify = "off"
     try:
-        with mm.use(["qwen21-turbo", pose_stage.NAME], job="refine", exclusive=True) as (engine, dw):
-            out, overlay, regs = refine_stage.refine(engine, dw, img, kinds=req.regions, identity=ident,
-                                                     style=req.style, seed=req.seed)
+        with mm.use(pose_stage.NAME, job="refine:locate") as dw:
+            pose = dw.extract(base, max_people=1)
+        regs, skipped = refine_stage.regions(pose, req.regions)
+        if regs and req.verify:
+            try:
+                with mm.use(llm_stage.NAME, job="refine:verify") as llm:
+                    regs, hidden = refine_stage.verify_visible(llm, base, regs)
+                verify = "llm"
+            except Exception as e:  # never fail the refine over the check; fall back to strict confidence
+                log.warning("refine visibility check failed (%s: %s); using the confidence fallback",
+                            type(e).__name__, e)
+                regs, hidden = refine_stage.confidence_fallback(regs)
+                verify = "confidence_fallback"
+            skipped += hidden
+        if regs:
+            with mm.use("qwen21-turbo", job="refine", exclusive=True) as engine:
+                out = refine_stage.refine(engine, base, regs, identity=ident, style=req.style, seed=req.seed)
+        else:
+            out = base
+        overlay = refine_stage.overlay(out, regs, skipped)
     except InsufficientMemory as e:
         raise HTTPException(507, str(e))
     except Exception as e:
         log.exception("refine failed")
         raise HTTPException(500, f"{type(e).__name__}: {e}")
+    log.info("refine: refined %s, skipped %s", [r["part"] for r in regs],
+             [(r["part"], r["reason"]) for r in skipped])
     return {"png_b64": image_to_b64_png(out), "overlay_png_b64": image_to_b64_png(overlay), "regions": regs,
+            "skipped": skipped,
             "meta": {"gpu_seconds": round(sum(r.get("gpu_seconds") or 0 for r in regs), 2),
-                     "wall_seconds": round(time.time() - t0, 2)}}
+                     "wall_seconds": round(time.time() - t0, 2), "verify": verify}}
 
 
 class IdentityRequest(BaseModel):

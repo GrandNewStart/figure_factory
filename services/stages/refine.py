@@ -4,6 +4,13 @@ Regions come from DWPose's face/hand keypoints (ONNX), not from YOLO .pt detecto
 Each region is cropped with margin, upscaled to 1024², restored by Qwen-Image-2.1 as an edit (the
 identity image is passed as a second reference for faces), scaled back and blended in with a
 feathered elliptical mask.
+
+Only parts that are actually visible are refined. DWPose always predicts face and hand keypoints,
+even for a hand in a pocket or behind the back, and an edit of such a region paints a hand where
+there is none. Two gates, cheapest first:
+  1. confidence: mean keypoint confidence of the part >= MIN_MEAN_CONF (drops clearly hidden parts);
+  2. visibility: the local vision LLM is shown each remaining crop and answers yes/no.
+Skipped parts are returned with a reason and drawn as grey boxes on the review overlay.
 """
 from __future__ import annotations
 
@@ -26,6 +33,21 @@ PROMPTS = {
 }
 EXPAND = {"face": 1.9, "hand": 2.4}
 MIN_SIDE = {"face": 48, "hand": 40}  # skip regions too small to be meaningful
+# Mean DWPose confidence over the part's keypoints. Measured (2026-11-30): visible hands 0.78-0.98,
+# hands behind the back 0.36-0.46. Hidden hands in pockets/under arms still reach 0.70-0.77, which is
+# why the LLM visibility check follows.
+MIN_MEAN_CONF = 0.5
+# Used only when the LLM check fails: then a part must be this confident to be refined.
+FALLBACK_MEAN_CONF = 0.85
+SAME_HAND_IOU = 0.5  # both hand predictions on one hand: keep the more confident one
+
+VISIBLE_Q = {
+    "face": ("Look at this image crop. Is a human face actually visible in it, with the eyes, nose or mouth "
+             "showing (not the back of the head, not covered, not out of frame)? "
+             "Answer with exactly one word: yes or no."),
+    "hand": ("Look at this image crop. Is a human hand with fingers actually visible in it (not hidden in a "
+             "pocket, behind the body, under an arm or out of frame)? Answer with exactly one word: yes or no."),
+}
 
 
 def _box(points: list, w: int, h: int):
@@ -36,28 +58,73 @@ def _box(points: list, w: int, h: int):
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def regions(pose: dict, kinds: list[str]) -> list[dict]:
+def _iou(a, b) -> float:
+    ix = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union else 0.0
+
+
+def regions(pose: dict, kinds: list[str]) -> tuple[list[dict], list[dict]]:
+    """-> (candidates, skipped). Each entry: kind, part, box, source_px, conf; skipped ones also a reason."""
     w, h = pose["width"], pose["height"]
-    out = []
+    out, skipped = [], []
     if not pose["people"]:
-        return out
+        return out, skipped
     p = pose["people"][0]
     cand = []
     if "face" in kinds:
-        cand.append(("face", p["face"]))
+        cand.append(("face", "face", p["face"]))
     if "hands" in kinds:
-        cand += [("hand", p["left_hand"]), ("hand", p["right_hand"])]
-    for kind, pts in cand:
+        cand += [("hand", "left_hand", p["left_hand"]), ("hand", "right_hand", p["right_hand"])]
+    for kind, part, pts in cand:
+        conf = round(float(np.mean([k[2] for k in pts])), 3) if pts else 0.0
         b = _box(pts, w, h)
         if b is None:
+            skipped.append({"kind": kind, "part": part, "conf": conf, "reason": "not detected"})
             continue
         cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
         side = max(b[2] - b[0], b[3] - b[1], MIN_SIDE[kind]) * EXPAND[kind]
         side = min(side, w, h)
         x0 = int(round(min(max(cx - side / 2, 0), w - side)))
         y0 = int(round(min(max(cy - side / 2, 0), h - side)))
-        out.append({"kind": kind, "box": [x0, y0, x0 + int(side), y0 + int(side)], "source_px": int(side)})
-    return out
+        r = {"kind": kind, "part": part, "box": [x0, y0, x0 + int(side), y0 + int(side)], "source_px": int(side),
+             "conf": conf}
+        if conf < MIN_MEAN_CONF:
+            skipped.append({**r, "reason": f"low keypoint confidence ({conf:.2f} < {MIN_MEAN_CONF})"})
+        else:
+            out.append(r)
+    hands = [r for r in out if r["kind"] == "hand"]
+    if len(hands) == 2 and _iou(hands[0]["box"], hands[1]["box"]) > SAME_HAND_IOU:
+        weak = min(hands, key=lambda r: r["conf"])
+        out.remove(weak)
+        skipped.append({**weak, "reason": "same hand as the other prediction"})
+    return out, skipped
+
+
+def verify_visible(llm, img: Image.Image, regs: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Ask the vision LLM, per crop, whether the part is really visible. -> (visible, skipped)."""
+    keep, skipped = [], []
+    for r in regs:
+        crop = img.crop(tuple(r["box"])).resize((384, 384), Image.LANCZOS)
+        msg = [{"role": "user", "content": [{"type": "image", "image": crop},
+                                            {"type": "text", "text": VISIBLE_Q[r["kind"]]}]}]
+        ans = llm.chat(msg, max_new_tokens=8, temperature=0.0, thinking=False)["text"].strip().lower()
+        r = {**r, "visible_answer": ans}
+        if ans.startswith("yes"):
+            keep.append(r)
+        else:
+            skipped.append({**r, "reason": f"not visible (LLM answered {ans!r})"})
+    return keep, skipped
+
+
+def confidence_fallback(regs: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Without the LLM check, only refine parts DWPose is very sure about."""
+    keep = [r for r in regs if r["conf"] >= FALLBACK_MEAN_CONF]
+    skipped = [{**r, "reason": f"visibility check unavailable and confidence {r['conf']:.2f} < "
+                              f"{FALLBACK_MEAN_CONF}"} for r in regs if r["conf"] < FALLBACK_MEAN_CONF]
+    return keep, skipped
 
 
 def _match_colors(patch: Image.Image, ref: Image.Image) -> Image.Image:
@@ -76,12 +143,9 @@ def _feather_mask(size: int) -> Image.Image:
     return m.filter(ImageFilter.GaussianBlur(size * 0.07))
 
 
-def refine(engine, dw, img: Image.Image, *, kinds: list[str], identity: Image.Image | None, style: str,
-           seed: int) -> tuple[Image.Image, Image.Image, list[dict]]:
-    """Returns (refined image, review overlay with region boxes, per-region info)."""
-    base = img.convert("RGB")
-    pose = dw.extract(base, max_people=1)
-    regs = regions(pose, kinds)
+def refine(engine, base: Image.Image, regs: list[dict], *, identity: Image.Image | None, style: str,
+           seed: int) -> Image.Image:
+    """Edit each region in `regs` (already located and checked) and paste it back."""
     out = base.copy()
     style_txt = f", in the same {style} style" if style else ""
     for r in regs:
@@ -100,9 +164,17 @@ def refine(engine, dw, img: Image.Image, *, kinds: list[str], identity: Image.Im
                               base.crop((x0, y0, x1, y1)))
         out.paste(patch, (x0, y0), _feather_mask(side))
         r.update(gpu_seconds=meta.get("gpu_seconds"), vram_mode=meta.get("vram_mode"))
-    overlay = out.copy()
-    d = ImageDraw.Draw(overlay)
+    return out
+
+
+def overlay(img: Image.Image, regs: list[dict], skipped: list[dict]) -> Image.Image:
+    """Review overlay: refined regions in colour (face red, hands blue), skipped ones in grey."""
+    ov = img.copy()
+    d = ImageDraw.Draw(ov)
+    lw = max(2, img.width // 300)
+    for r in skipped:
+        if "box" in r:
+            d.rectangle(r["box"], outline=(150, 150, 150), width=max(1, lw // 2))
     for r in regs:
-        d.rectangle(r["box"], outline=(255, 64, 64) if r["kind"] == "face" else (64, 160, 255),
-                    width=max(2, out.width // 300))
-    return out, overlay, regs
+        d.rectangle(r["box"], outline=(255, 64, 64) if r["kind"] == "face" else (64, 160, 255), width=lw)
+    return ov
