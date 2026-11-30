@@ -19,3 +19,4 @@ torchvision==0.29.1+cu130
 transformers==5.24.1
 ultralytics==8.4.220
 uvicorn==0.54.0
+smplx==0.1.28

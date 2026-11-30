@@ -15,6 +15,7 @@ from typing import Literal
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from common import config, gpu
@@ -118,6 +119,30 @@ def health():
 @app.get("/models")
 def models():
     return {"vram_budget_gb": mm.budget, "models": mm.status()}
+
+
+BODY_GENDERS = ("neutral", "male", "female")
+
+
+def _body_file(gender: str, ext: str):
+    if gender not in BODY_GENDERS:
+        raise HTTPException(422, f"gender must be one of {BODY_GENDERS}")
+    path = config.SMPLX_BUILD_DIR / f"body_{gender}.{ext}"
+    if not path.exists():
+        raise HTTPException(404, "SMPL-X assets not built: run tools/build_smplx_assets.py models/smplx")
+    return path
+
+
+@app.get("/body/model")
+def body_model(gender: str = "neutral"):
+    """SMPL-X body as a skinned glTF (55 joints, 10 shape morph targets). Static asset; no GPU."""
+    return FileResponse(_body_file(gender, "glb"), media_type="model/gltf-binary")
+
+
+@app.get("/body/meta")
+def body_meta(gender: str = "neutral"):
+    """Joint names/parents/rest positions, joint offsets per shape coefficient, relaxed-hand means."""
+    return FileResponse(_body_file(gender, "json"), media_type="application/json")
 
 
 class UnloadRequest(BaseModel):

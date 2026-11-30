@@ -64,6 +64,8 @@ CONTROL_LOAD_PEAK_GB = 4.3   # block-by-block load + quantize
 # 11.05GB peak with one 1024² image; RAM +0.4GB while loading (mmap -> GPU). Without the
 # causal_conv1d kernel: ~5-14 tok/s (non-thinking plan ~30s, thinking ~2min).
 LLM_PATH = MODELS_DIR / "Qwen__Qwen3.5-9B"
+# SMPL-X browser assets built by tools/build_smplx_assets.py from the owner-downloaded model (research licence)
+SMPLX_BUILD_DIR = MODELS_DIR / "smplx" / "build"
 LLM_RESIDENT_GB = 10.8
 LLM_LOAD_PEAK_GB = 11.2
 LLM_RAM_LOAD_PEAK_GB = 1.5
