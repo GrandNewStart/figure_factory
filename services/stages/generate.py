@@ -94,7 +94,7 @@ def tokens(w: int, h: int) -> int:
 
 
 def estimate_peak_gb(mode: str, out_wh: tuple[int, int], ref_whs: list[tuple[int, int]],
-                     extra_resident_gb: float = 0.0, control: bool = False) -> dict:
+                     extra_resident_gb: float = 0.0, control: bool = False, n_extra: int = 0) -> dict:
     """Estimated VRAM peaks (GiB) for one job. Coefficients come from tools/probe_refs.py."""
     c = config.QWEN21_VRAM
     out_t = tokens(*out_wh)
@@ -103,6 +103,7 @@ def estimate_peak_gb(mode: str, out_wh: tuple[int, int], ref_whs: list[tuple[int
     act = c["act_per_token"] * (out_t + ref_t)
     if control:  # parallel control stream + 16 stacked skips over the whole joint sequence
         act += c["control_act_per_token"] * (out_t + ref_t)
+        act += c.get("extra_control_act_per_token", 0.0) * n_extra * (out_t + ref_t)
     kv = c["kv_per_token"] * ref_t if mode == "standard" else 0.0
     denoise = resident + c["denoise_fixed"] + act + kv
     # the ControlNet is released at the end of denoising, so decode never pays for it
@@ -135,7 +136,7 @@ class Qwen21Engine:
 
     # -- one job --------------------------------------------------------------------------------
     def plan(self, references: list[Image.Image], width: int | None, height: int | None,
-             ref_resolution: int, mode: str, control: bool = False) -> dict:
+             ref_resolution: int, mode: str, control: bool = False, n_extra: int = 0) -> dict:
         ref_whs = [fit_area(ref_resolution, r.width / r.height) for r in references]
         if width and height:
             out_wh = (width, height)
@@ -144,22 +145,22 @@ class Qwen21Engine:
         else:
             out_wh = (1024, 1024)
         modes = ("no_kv_cache",) if control else MODES  # ControlNet needs the full joint stream every step
-        estimates = {m: estimate_peak_gb(m, out_wh, ref_whs, control=control) for m in modes}
+        estimates = {m: estimate_peak_gb(m, out_wh, ref_whs, control=control, n_extra=n_extra) for m in modes}
         fits = [m for m in modes if estimates[m]["peak_gb"] <= config.VRAM_BUDGET_GB]
         if mode == "auto":
             if not fits:
-                raise JobTooLarge(estimates, self.max_ref_resolution(references, out_wh, control))
+                raise JobTooLarge(estimates, self.max_ref_resolution(references, out_wh, control, n_extra))
             chosen = fits[0]
         else:
             chosen = "no_kv_cache" if control else mode
         return {"out_wh": out_wh, "ref_whs": ref_whs, "mode": chosen, "estimates": estimates}
 
     def max_ref_resolution(self, references: list[Image.Image], out_wh: tuple[int, int],
-                           control: bool = False) -> int | None:
+                           control: bool = False, n_extra: int = 0) -> int | None:
         """Largest ref_resolution (multiple of 64) at which the job fits in no_kv_cache mode."""
         for res in range(1536, 255, -64):
             whs = [fit_area(res, r.width / r.height) for r in references]
-            if estimate_peak_gb("no_kv_cache", out_wh, whs, control=control)["peak_gb"] <= config.VRAM_BUDGET_GB:
+            if estimate_peak_gb("no_kv_cache", out_wh, whs, control=control, n_extra=n_extra)["peak_gb"] <= config.VRAM_BUDGET_GB:
                 return res
         return None
 
@@ -173,7 +174,8 @@ class Qwen21Engine:
         steps = steps or config.QWEN21_DEFAULT_STEPS[self.variant]
         seed = seed if seed is not None else random.randrange(2**31)
         use_control = control is not None and control_image is not None
-        plan = self.plan(references, width, height, ref_resolution, mode, control=use_control)
+        plan = self.plan(references, width, height, ref_resolution, mode, control=use_control,
+                         n_extra=len(extra_controls or []) if use_control else 0)
         # [(image, scale)]: the primary control (pose) plus any extra ones (e.g. a depth map)
         controls = ([(control_image, control_scale, 1.0)] + list(extra_controls or [])) if use_control else []
         self._control = (control, controls) if use_control else None

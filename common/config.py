@@ -49,6 +49,9 @@ QWEN21_VRAM = {
     "decode_fixed": 3.7,              # 768px-tiled VAE decode at 1024² (KV cache already freed)
     "decode_per_token": 0.0,          # flat 11.0GB total from 1024² to 2048² (tiled), probe_refs --sizes
     "control_act_per_token": 0.00022, # control stream + skips; fitted from 1 ref@768 + 896x1152 run (denoise 13.93GB)
+    # each extra control image (e.g. a normal map next to the skeleton): +0.9GB measured on 1 ref@768 + 896x1152
+    # (peak 14.8GB vs 13.9GB estimated without it; two OOMs on 2026-11-30 before this term existed)
+    "extra_control_act_per_token": 0.00015,
 }
 
 # Native RGBA output carries faint alpha noise (most background pixels at alpha 1-4).
