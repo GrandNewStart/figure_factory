@@ -306,6 +306,9 @@ class RefineRequest(BaseModel):
     seed: int = 0
     verify: bool = Field(True, description="ask the vision LLM whether each face/hand is really visible "
                                            "before refining it (hidden parts are skipped)")
+    regions_hint: dict | None = Field(None, description="from a 3D scene: {pose: its skeleton (normalised), "
+                                                        "visibility: {face|left_hand|right_hand: visible|partial|"
+                                                        "hidden}}; replaces the LLM check where DWPose agrees")
 
 
 @app.post("/refine")
@@ -323,17 +326,23 @@ def refine(req: RefineRequest):
         with mm.use(pose_stage.NAME, job="refine:locate") as dw:
             pose = dw.extract(base, max_people=1)
         regs, skipped = refine_stage.regions(pose, req.regions)
+        checked = []
+        if req.regions_hint and req.regions_hint.get("pose", {}).get("people"):
+            checked, skipped, regs = refine_stage.apply_hint(regs, skipped, req.regions_hint, req.regions,
+                                                              base.width, base.height)
+            verify = "3d scene" + (" + llm" if regs and req.verify else "")
         if regs and req.verify:
             try:
                 with mm.use(llm_stage.NAME, job="refine:verify") as llm:
                     regs, hidden = refine_stage.verify_visible(llm, base, regs)
-                verify = "llm"
+                verify = "llm" if verify == "off" else verify
             except Exception as e:  # never fail the refine over the check; fall back to strict confidence
                 log.warning("refine visibility check failed (%s: %s); using the confidence fallback",
                             type(e).__name__, e)
                 regs, hidden = refine_stage.confidence_fallback(regs)
                 verify = "confidence_fallback"
             skipped += hidden
+        regs = checked + regs
         if regs:
             with mm.use("qwen21-turbo", job="refine", exclusive=True) as engine:
                 out = refine_stage.refine(engine, base, regs, identity=ident, style=req.style, seed=req.seed)

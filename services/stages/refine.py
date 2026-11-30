@@ -41,6 +41,15 @@ MIN_MEAN_CONF = 0.5
 FALLBACK_MEAN_CONF = 0.85
 SAME_HAND_IOU = 0.5  # both hand predictions on one hand: keep the more confident one
 
+# Partly visible parts (from a 3D scene): tell the editor not to complete what is hidden.
+PARTIAL_NOTE = {
+    "hand": " Part of the hand is hidden (behind the body, clothing or an object): keep that part hidden and do not "
+            "add fingers that are not visible.",
+    "face": " Part of the face is hidden or turned away: keep it that way.",
+}
+# A detected part is trusted to be the scene's part when its centre is within this share of the scene box's side.
+HINT_MAX_OFFSET = 0.6
+
 VISIBLE_Q = {
     "face": ("Look at this image crop. Is a human face actually visible in it, with the eyes, nose or mouth "
              "showing (not the back of the head, not covered, not out of frame)? "
@@ -103,6 +112,47 @@ def regions(pose: dict, kinds: list[str]) -> tuple[list[dict], list[dict]]:
     return out, skipped
 
 
+def apply_hint(regs: list[dict], skipped: list[dict], hint: dict, kinds: list[str], w: int, h: int
+               ) -> tuple[list[dict], list[dict], list[dict]]:
+    """Use a 3D scene's per-part visibility instead of asking the LLM. -> (keep, skipped, uncertain).
+    hint = {"pose": the scene's skeleton (normalised, same aspect), "visibility": {part: visible|partial|hidden}}.
+    Hidden parts are skipped. A visible/partial part is kept when DWPose found it where the scene has it. If DWPose
+    found it elsewhere (the image drifted from the 3D pose) or not at all, it is returned as uncertain, for the LLM
+    check: refining an empty scene box paints in a part the image doesn't have."""
+    scene_regs, scene_missing = regions({**hint["pose"], "width": w, "height": h}, kinds)
+    scene_box = {r["part"]: r for r in scene_regs + [x for x in scene_missing if "box" in x]}
+    found = {r["part"]: r for r in regs}
+    weak = {r["part"]: r for r in skipped if "box" in r}
+    vis = hint.get("visibility") or {}
+    parts = (["face"] if "face" in kinds else []) + (["left_hand", "right_hand"] if "hands" in kinds else [])
+    keep, out_skipped, uncertain = [], [], []
+    for part in parts:
+        state, sr, r = vis.get(part, "visible"), scene_box.get(part), found.get(part) or weak.get(part)
+        kind = "face" if part == "face" else "hand"
+        if state == "hidden":
+            out_skipped.append({**(r or {"kind": kind, "part": part, "conf": 0.0}), "reason": "hidden in the 3D scene"})
+            continue
+        tag = {"visibility": state, "partial": state == "partial"}
+        if sr is None:   # out of the scene's frame (or no points): only the LLM can tell
+            if part in found:
+                uncertain.append(found[part])
+            elif r:
+                out_skipped.append(r)
+            else:
+                out_skipped.append({"kind": kind, "part": part, "conf": 0.0, "reason": "not detected"})
+            continue
+        if r is None:   # DWPose missed it although the scene has it: the image may not (seen: a hand at the chin
+            # that the generated image left at the side got painted in) -> the LLM looks at the scene's box
+            uncertain.append({**sr, **tag, "box_from": "3d scene", "note": "not detected; the 3D scene has it here"})
+            continue
+        (ax, ay), (bx, by) = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in (r["box"], sr["box"])]
+        if ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5 > HINT_MAX_OFFSET * (sr["box"][2] - sr["box"][0]):
+            uncertain.append({**{k: v for k, v in r.items() if k != "reason"}, **tag, "note": "not where the 3D scene has it"})
+        else:
+            keep.append({**{k: v for k, v in r.items() if k != "reason"}, **tag, "box_from": "dwpose"})
+    return keep, out_skipped, uncertain
+
+
 def verify_visible(llm, img: Image.Image, regs: list[dict]) -> tuple[list[dict], list[dict]]:
     """Ask the vision LLM, per crop, whether the part is really visible. -> (visible, skipped)."""
     keep, skipped = [], []
@@ -156,7 +206,7 @@ def refine(engine, base: Image.Image, regs: list[dict], *, identity: Image.Image
         if r["kind"] == "face" and identity is not None:
             refs.append(identity.convert("RGB"))
             idref = " The face must match the person in image 2."
-        prompt = PROMPTS[r["kind"]].format(style=style_txt, idref=idref)
+        prompt = PROMPTS[r["kind"]].format(style=style_txt, idref=idref) + (PARTIAL_NOTE[r["kind"]] if r.get("partial") else "")
         fixed, meta = engine.generate(prompt=prompt, negative_prompt=None, references=refs, width=1024, height=1024,
                                       steps=None, seed=seed, true_cfg_scale=1.0, rgba=False, ref_resolution=768)
         side = x1 - x0
