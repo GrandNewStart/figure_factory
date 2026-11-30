@@ -168,7 +168,8 @@ class Qwen21Engine:
                  true_cfg_scale: float, rgba: bool, ref_resolution: int = config.DEFAULT_REF_RESOLUTION,
                  mode: str = "auto", control=None, control_image: Image.Image | None = None,
                  control_scale: float = 1.0, extra_controls: list | None = None,
-                 on_denoise_end=None) -> tuple[Image.Image, dict]:
+                 on_denoise_end=None, init_image: Image.Image | None = None,
+                 strength: float = 1.0) -> tuple[Image.Image, dict]:
         steps = steps or config.QWEN21_DEFAULT_STEPS[self.variant]
         seed = seed if seed is not None else random.randrange(2**31)
         use_control = control is not None and control_image is not None
@@ -177,6 +178,7 @@ class Qwen21Engine:
         controls = ([(control_image, control_scale, 1.0)] + list(extra_controls or [])) if use_control else []
         self._control = (control, controls) if use_control else None
         self._on_denoise_end = on_denoise_end
+        self._init = (init_image, strength) if init_image is not None and strength < 1.0 else None
         full_prompt = f"{RGBA_PREFIX}{prompt.strip()}{RGBA_SUFFIX}" if rgba else prompt
 
         attempts, img, run = [], None, None
@@ -220,11 +222,39 @@ class Qwen21Engine:
             "control": {"scale": control_scale, "size": list(control_image.size),
                         "extra": [{"scale": s, "end": e, "size": list(im.size)} for im, s, e in (extra_controls or [])]}
             if use_control else None,
+            "img2img": {"strength": strength, "steps_run": run.pop("steps_run", None),
+                        "start_sigma": run.pop("start_sigma", None)} if self._init else None,
             **run,
         }
         if rgba:
             meta["alpha"] = alpha_stats(img)
         return img, meta
+
+    def _img2img(self, init: Image.Image, strength: float, out_wh, steps: int, seed: int) -> dict:
+        """Image-to-image (flow matching): keep the last `strength` fraction of the sigma schedule and start from
+        the encoded init image noised to that schedule's first (shifted) sigma: x = (1 - s) * x0 + s * noise."""
+        import copy
+
+        import numpy as np
+        import diffusers.pipelines.qwenimage21.pipeline_qwenimage21 as pmod
+
+        pipe, (w, h) = self.pipe, out_wh
+        base = pipe.config.sample_sigmas or list(np.linspace(1.0, 1 / steps, steps))
+        k = min(len(base) - 1, max(0, int(round(len(base) * (1.0 - strength)))))
+        sigmas = [float(x) for x in base[k:]]
+        dev = pipe._execution_device
+        gen = torch.Generator("cpu").manual_seed(seed)
+        with torch.inference_mode():
+            t = pipe.image_processor.preprocess(init.convert("RGBA"), width=w, height=h).unsqueeze(2)   # the 2.1 VAE is RGBA
+            noise, x0 = pipe.prepare_latents([t], 1, pipe.transformer.config.in_channels, h, w, torch.bfloat16, dev, gen)
+            sched = copy.deepcopy(pipe.scheduler)
+            mu = pmod.calculate_shift(noise.shape[1], sched.config.get("base_image_seq_len", 256),
+                                      sched.config.get("max_image_seq_len", 4096), sched.config.get("base_shift", 0.5),
+                                      sched.config.get("max_shift", 1.15))
+            sched.set_timesteps(sigmas=sigmas, device="cpu", mu=mu)
+            s0 = float(sched.sigmas[0])
+            latents = (1.0 - s0) * x0.to(noise.dtype) + s0 * noise
+        return {"sigmas": sigmas, "latents": latents, "num_inference_steps": len(sigmas), "_start_sigma": round(s0, 4)}
 
     def _run(self, mode, prompt, negative_prompt, references, out_wh, ref_resolution, steps, seed, cfg):
         marks = {}
@@ -266,6 +296,11 @@ class Qwen21Engine:
             kwargs["negative_prompt"] = negative_prompt
         if references:
             kwargs["image"] = references
+        extra_run = {}
+        init = getattr(self, "_init", None)
+        if init is not None:
+            kwargs.update(self._img2img(init[0], init[1], out_wh, steps, seed))
+            extra_run = {"steps_run": len(kwargs["sigmas"]), "start_sigma": kwargs.pop("_start_sigma")}
 
         orig_encode = self.pipe.encode_prompt
 
@@ -294,6 +329,7 @@ class Qwen21Engine:
                 controller.state.contexts, controller.state.hints = [], []
         t1 = time.time()
         return img, {
+            **extra_run,
             "gpu_seconds": round(t1 - t0, 2),
             "encode_seconds": round(marks.get("encode_end", t0) - t0, 2),
             "denoise_seconds": round(marks.get("denoise_end", t1) - marks.get("encode_end", t0), 2),

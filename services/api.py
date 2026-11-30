@@ -64,6 +64,9 @@ class GenerateRequest(BaseModel):
     control_image: str | None = Field(None, description="base64 control image (OpenPose skeleton, depth, ...) "
                                                          "for the ControlNet; forces no_kv_cache mode")
     control_scale: float = Field(1.0, ge=0.0, le=2.0)
+    init_image: str | None = Field(None, description="base64 start image for image-to-image (e.g. a 3D render)")
+    strength: float = Field(1.0, gt=0.0, le=1.0, description="image-to-image: fraction of the denoising redone "
+                                                             "(1.0 = ignore init_image)")
     extra_controls: list["ControlSpec"] = Field(default_factory=list, max_length=2,
                                                 description="more control images (e.g. a depth map) with their own "
                                                             "strengths; needs control_image")
@@ -171,6 +174,7 @@ def generate(req: GenerateRequest):
     try:
         refs = [b64_to_image(r) for r in req.references]
         control_img = b64_to_image(req.control_image) if req.control_image else None
+        init_img = b64_to_image(req.init_image) if req.init_image else None
         extras = [(b64_to_image(c.image_b64), c.scale, c.end) for c in req.extra_controls] if control_img is not None else []
     except Exception as e:
         raise HTTPException(422, f"could not decode image: {e}")
@@ -190,6 +194,7 @@ def generate(req: GenerateRequest):
                 width=req.width, height=req.height, steps=req.steps, seed=req.seed,
                 true_cfg_scale=req.true_cfg_scale, rgba=req.rgba,
                 ref_resolution=req.ref_resolution, mode=req.vram_mode,
+                init_image=init_img, strength=req.strength,
             )
     except InsufficientMemory as e:
         raise HTTPException(507, str(e))
