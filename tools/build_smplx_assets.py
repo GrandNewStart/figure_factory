@@ -3,7 +3,7 @@
 Input:  models/smplx/SMPLX_{NEUTRAL,MALE,FEMALE}.npz   (SMPL-X v1.x, research licence; never redistributed)
 Output: models/smplx/build/body_<gender>.glb   skinned mesh, 55 joints, 10 shape morph targets
         models/smplx/build/body_<gender>.json  joint names/parents/rest positions, joint offsets per shape
-                                               coefficient, relaxed-hand means, face landmark data, source hash
+                                               coefficient, relaxed-hand means, 68 face landmarks, keypoint vertex ids, source hash
 
 The npz files are read with allow_pickle=False (their two object arrays, part2num/joint2num, are not needed).
 glTF conventions: metres, +Y up, the body faces +Z (SMPL-X's own frame). Each joint node's rest translation is
@@ -24,6 +24,7 @@ from pathlib import Path
 
 import numpy as np
 from smplx.joint_names import JOINT_NAMES
+from smplx.vertex_ids import vertex_ids
 
 NUM_BETAS = 10
 GENDERS = ("neutral", "male", "female")
@@ -145,7 +146,13 @@ def build(src: Path, out_dir: Path, gender: str) -> dict:
         "joints_rest": J.astype(float).round(6).tolist(),
         "joint_shapedirs": Jdirs.astype(float).round(7).tolist(),      # [joint][xyz][beta]
         "hands_mean": {"left": d["hands_meanl"].astype(float).tolist(), "right": d["hands_meanr"].astype(float).tolist()},
-        "face_landmarks": {"faces_idx": d["lmk_faces_idx"].tolist(), "bary": d["lmk_bary_coords"].astype(float).tolist()},
+        # 68 face landmarks (iBUG order): the 17 jaw-contour points of the frontal bin (yaw 0, index 39 of 79)
+        # followed by the 51 static ones. Each is a barycentric point on a mesh face.
+        "face_landmarks": {"faces_idx": d["dynamic_lmk_faces_idx"][39].tolist() + d["lmk_faces_idx"].tolist(),
+                           "bary": d["dynamic_lmk_bary_coords"][39].astype(float).tolist()
+                           + d["lmk_bary_coords"].astype(float).tolist()},
+        # surface points OpenPose uses that are not joints: nose, eyes, ears, fingertips, toes, heels
+        "keypoint_vertices": {k: int(i) for k, i in vertex_ids["smplx"].items()},
         "skin_weight_lost_max": round(lost, 4),
     }
     (out_dir / f"body_{gender}.json").write_text(json.dumps(meta))
