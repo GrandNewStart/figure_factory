@@ -362,6 +362,47 @@ def refine(req: RefineRequest):
                      "wall_seconds": round(time.time() - t0, 2), "verify": verify}}
 
 
+class InpaintRequest(BaseModel):
+    image_b64: str
+    mask_b64: str = Field(..., description="white = the area to change (any size; resized to the image)")
+    instruction: str = Field(..., min_length=1)
+    identity_b64: str | None = Field(None, description="identity reference, for edits that touch the face")
+    method: Literal["edit", "inpaint"] = "edit"
+    seed: int = 0
+
+
+@app.post("/inpaint")
+def inpaint(req: InpaintRequest):
+    """Area edit: change only the masked part of the image (crop, edit or masked generation, paste)."""
+    from services.stages import inpaint as inpaint_stage
+    try:
+        img = b64_to_image(req.image_b64)
+        mask = b64_to_image(req.mask_b64)
+        ident = b64_to_image(req.identity_b64) if req.identity_b64 else None
+    except Exception as e:
+        raise HTTPException(422, f"could not decode image: {e}")
+    t0 = time.time()
+    names = ["qwen21-turbo"] + ([cn_stage.NAME] if req.method == "inpaint" else [])
+    try:
+        with mm.use(names, job="inpaint", exclusive=True) as models:
+            out, meta = inpaint_stage.edit_area(models[0], img, mask, req.instruction, method=req.method,
+                                                control=models[1] if req.method == "inpaint" else None,
+                                                identity=ident, seed=req.seed)
+        over = inpaint_stage.overlay(out, mask)
+    except inpaint_stage.MaskError as e:
+        raise HTTPException(422, str(e))
+    except InsufficientMemory as e:
+        raise HTTPException(507, str(e))
+    except gen_stage.JobTooLarge as e:
+        raise HTTPException(413, {"error": str(e), "max_ref_resolution": e.max_ref_resolution})
+    except Exception as e:
+        log.exception("inpaint failed")
+        raise HTTPException(500, f"{type(e).__name__}: {e}")
+    meta["wall_seconds"] = round(time.time() - t0, 2)
+    log.info("inpaint %s: box %s, %.1fs", req.method, meta.get("box"), meta["wall_seconds"])
+    return {"png_b64": image_to_b64_png(out), "overlay_png_b64": image_to_b64_png(over), "meta": meta}
+
+
 class IdentityRequest(BaseModel):
     image_b64: str
     select: str = Field("largest", description="which person: largest | left | right | center | index")

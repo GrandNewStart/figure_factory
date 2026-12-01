@@ -142,21 +142,34 @@ class Controller:
         return hook
 
 
-def build_context(pipe, control_image: Image.Image, width: int, height: int) -> torch.Tensor:
-    """129-channel control conditioning for pure control (no inpaint), packed per target latent token."""
+def build_context(pipe, control_image: Image.Image | None, width: int, height: int,
+                  keep_mask: Image.Image | None = None, masked_image: Image.Image | None = None) -> torch.Tensor:
+    """129-channel control conditioning, packed per target latent token: control latents (64) + keep-mask (1) +
+    masked-image latents (64). Pure control (pose/depth): keep-mask 0 and masked latents 0. Inpainting:
+    keep_mask (L, 255 = keep) and masked_image (the image with the area to regenerate greyed out); control_image may
+    then be None (zeros)."""
     import torch.nn.functional as F
 
     device = pipe.vae.device
     dtype = torch.bfloat16
     lat_h = 2 * (height // (pipe.vae_scale_factor * 2))
     lat_w = 2 * (width // (pipe.vae_scale_factor * 2))
-    img = pipe.image_processor.preprocess(control_image.convert("RGB"), height=height, width=width)
-    img = torch.cat([img, torch.ones_like(img[:, :1])], dim=1)  # the 2.1 VAE reads RGBA
-    with torch.inference_mode():
-        ctrl = pipe._encode_vae_image(img.unsqueeze(2).to(device=device, dtype=dtype), generator=None)
-    mask = torch.zeros(1, 1, 1, lat_h, lat_w, device=device, dtype=dtype)       # 1 - ones(regenerate all)
-    inpaint = torch.zeros_like(ctrl)
-    ctx = torch.cat([ctrl, mask, inpaint], dim=1)                               # (1, 129, 1, lat_h, lat_w)
+
+    def encode(im: Image.Image) -> torch.Tensor:
+        t = pipe.image_processor.preprocess(im.convert("RGB"), height=height, width=width)
+        t = torch.cat([t, torch.ones_like(t[:, :1])], dim=1)  # the 2.1 VAE reads RGBA
+        with torch.inference_mode():
+            return pipe._encode_vae_image(t.unsqueeze(2).to(device=device, dtype=dtype), generator=None)
+
+    masked = encode(masked_image) if masked_image is not None else None
+    ctrl = encode(control_image) if control_image is not None else torch.zeros_like(masked)
+    if keep_mask is not None:
+        m = torch.from_numpy(__import__("numpy").asarray(keep_mask.convert("L"), dtype="float32") / 255.0)
+        m = F.interpolate(m[None, None], size=(lat_h, lat_w), mode="area")[:, :, None].to(device=device, dtype=dtype)
+    else:
+        m = torch.zeros(1, 1, 1, lat_h, lat_w, device=device, dtype=dtype)       # 1 - ones(regenerate all)
+    inpaint = masked if masked is not None else torch.zeros_like(ctrl)
+    ctx = torch.cat([ctrl, m, inpaint], dim=1)                                  # (1, 129, 1, lat_h, lat_w)
     return pipe._pack_latents(ctx, 1, ctx.shape[1], lat_h, lat_w).to(dtype)
 
 

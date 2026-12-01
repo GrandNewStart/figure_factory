@@ -170,10 +170,13 @@ class Qwen21Engine:
                  mode: str = "auto", control=None, control_image: Image.Image | None = None,
                  control_scale: float = 1.0, extra_controls: list | None = None,
                  on_denoise_end=None, init_image: Image.Image | None = None,
-                 strength: float = 1.0) -> tuple[Image.Image, dict]:
+                 strength: float = 1.0, inpaint: dict | None = None) -> tuple[Image.Image, dict]:
+        """inpaint = {"image": PIL, "mask": PIL L (255 = regenerate)} with `control` = the ControlNet: masked
+        generation through the ControlNet's inpaint inputs; outside the mask the latents follow the original."""
         steps = steps or config.QWEN21_DEFAULT_STEPS[self.variant]
         seed = seed if seed is not None else random.randrange(2**31)
-        use_control = control is not None and control_image is not None
+        self._inpaint = inpaint if (inpaint and control is not None) else None
+        use_control = control is not None and (control_image is not None or self._inpaint is not None)
         plan = self.plan(references, width, height, ref_resolution, mode, control=use_control,
                          n_extra=len(extra_controls or []) if use_control else 0)
         # [(image, scale)]: the primary control (pose) plus any extra ones (e.g. a depth map)
@@ -221,7 +224,8 @@ class Qwen21Engine:
             "vram_mode": attempts[-1]["mode"],
             "vram_attempts": attempts,
             "vram_estimate": plan["estimates"][attempts[-1]["mode"]],
-            "control": {"scale": control_scale, "size": list(control_image.size),
+            "inpaint": bool(self._inpaint),
+            "control": {"scale": control_scale, "size": list(control_image.size) if control_image is not None else None,
                         "extra": [{"scale": s, "end": e, "size": list(im.size)} for im, s, e in (extra_controls or [])]}
             if use_control else None,
             "img2img": {"strength": strength, "steps_run": run.pop("steps_run", None),
@@ -261,7 +265,14 @@ class Qwen21Engine:
     def _run(self, mode, prompt, negative_prompt, references, out_wh, ref_resolution, steps, seed, cfg):
         marks = {}
 
+        blend = None   # inpainting: outside the mask, latents follow the original noised to the next sigma
+
         def on_step_end(pipe, i, t, kw):
+            if blend is not None and "latents" in kw:
+                m, x0, noise = blend
+                s_next = float(pipe.scheduler.sigmas[i + 1]) if i + 1 < len(pipe.scheduler.sigmas) else 0.0
+                orig = (1.0 - s_next) * x0 + s_next * noise
+                kw["latents"] = m * kw["latents"] + (1.0 - m) * orig
             ctl_ = getattr(self, "_control", None)
             if ctl_ is not None:
                 ctl_[0].state.progress = (i + 1) / pipe.num_timesteps
@@ -287,8 +298,17 @@ class Qwen21Engine:
 
             controller, controls = ctrl
             controller.attach(self.pipe.transformer)
-            controller.state.contexts = [(cn.build_context(self.pipe, im, out_wh[0], out_wh[1]), sc, end)
-                                         for im, sc, end in controls]
+            ip = getattr(self, "_inpaint", None)
+            if ip is not None:   # the ControlNet's inpaint inputs: keep-mask + the image with the area greyed out
+                from PIL import ImageOps
+                keep = ImageOps.invert(ip["mask"].convert("L"))
+                grey = Image.new("RGB", ip["image"].size, (128, 128, 128))
+                masked = Image.composite(grey, ip["image"].convert("RGB"), ip["mask"].convert("L"))
+                controller.state.contexts = [(cn.build_context(self.pipe, im, out_wh[0], out_wh[1], keep_mask=keep,
+                                                               masked_image=masked), sc, end) for im, sc, end in controls]
+            else:
+                controller.state.contexts = [(cn.build_context(self.pipe, im, out_wh[0], out_wh[1]), sc, end)
+                                             for im, sc, end in controls]
             controller.state.progress = 0.0
         kwargs = dict(prompt=prompt, num_inference_steps=steps, true_cfg_scale=cfg,
                       generator=torch.Generator("cpu").manual_seed(seed),
@@ -299,6 +319,23 @@ class Qwen21Engine:
         if references:
             kwargs["image"] = references
         extra_run = {}
+        ip = getattr(self, "_inpaint", None)
+        if ip is not None:
+            import torch.nn.functional as F
+            w, h = out_wh
+            gen = torch.Generator("cpu").manual_seed(seed)
+            with torch.inference_mode():
+                t = self.pipe.image_processor.preprocess(ip["image"].convert("RGBA"), width=w, height=h).unsqueeze(2)
+                noise, x0 = self.pipe.prepare_latents([t], 1, self.pipe.transformer.config.in_channels, h, w,
+                                                      torch.bfloat16, self.pipe._execution_device, gen)
+                lat_h = 2 * (h // (self.pipe.vae_scale_factor * 2))
+                lat_w = 2 * (w // (self.pipe.vae_scale_factor * 2))
+                import numpy as np
+                mk = torch.from_numpy(np.asarray(ip["mask"].convert("L"), dtype="float32") / 255.0)[None, None]
+                mk = F.max_pool2d(F.interpolate(mk, size=(lat_h, lat_w), mode="area"), 3, 1, 1)   # a little margin
+                m = mk.reshape(1, lat_h * lat_w, 1).to(device=noise.device, dtype=noise.dtype)
+            blend = (m, x0.to(noise.dtype), noise)
+            kwargs["latents"] = noise
         init = getattr(self, "_init", None)
         if init is not None:
             kwargs.update(self._img2img(init[0], init[1], out_wh, steps, seed))
