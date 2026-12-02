@@ -28,6 +28,7 @@ from services.stages import llm as llm_stage
 from services.stages import matte as matte_stage
 from services.stages import pose as pose_stage
 from services.stages import refine as refine_stage
+from services.stages import flux2 as flux2_stage
 
 config.LOGS_DIR.mkdir(exist_ok=True)
 logging.basicConfig(
@@ -41,6 +42,9 @@ STARTED = time.time()
 mm = ModelManager(config.VRAM_BUDGET_GB, config.RAM_FLOOR_GB)
 for spec in gen_stage.specs() + cn_stage.specs() + pose_stage.specs() + matte_stage.specs() + llm_stage.specs():
     mm.register(spec)
+if flux2_stage.PATH.exists():   # EXPERIMENTAL (pose bake-off, 2026-12-02): only when the weights are downloaded
+    for spec in flux2_stage.specs():
+        mm.register(spec)
 
 app = FastAPI(title="Vision Factory GPU services", version="0.1.0")
 
@@ -424,6 +428,46 @@ def identity_analyze(req: IdentityRequest):
     return {"face_png_b64": image_to_b64_png(r["face"]) if r["face"] else None,
             "figure_png_b64": image_to_b64_png(r["figure"]) if r["figure"] else None,
             "info": r["info"], "warnings": r["warnings"], "seconds": round(time.time() - t0, 2)}
+
+
+class Flux2Item(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    images: list[str] = Field(..., min_length=1, max_length=4, description="base64: image 1 = pose skeleton, 2 = identity")
+    width: int = Field(896, ge=256, le=config.MAX_SIDE)
+    height: int = Field(1152, ge=256, le=config.MAX_SIDE)
+    seed: int = Field(0, ge=0, lt=2**31)
+    steps: int = Field(4, ge=1, le=60)
+    guidance: float = Field(1.0, ge=1.0, le=10.0)
+
+
+class Flux2Batch(BaseModel):
+    items: list[Flux2Item] = Field(..., min_length=1, max_length=64)
+
+
+@app.post("/flux2/batch")
+def flux2_batch(req: Flux2Batch):
+    """EXPERIMENTAL: FLUX.2 klein 9B + pose LoRA, for the pose bake-off. Not used by the pipeline."""
+    if flux2_stage.TE_NAME not in mm.specs:
+        raise HTTPException(404, "FLUX.2 klein weights are not installed")
+    call_id = uuid.uuid4().hex[:12]
+    if any(it.width % 16 or it.height % 16 for it in req.items):
+        raise HTTPException(422, "width and height must be multiples of 16")
+    try:
+        items = [{**it.model_dump(), "images": [b64_to_image(b).convert("RGB") for b in it.images]} for it in req.items]
+    except Exception as e:
+        raise HTTPException(422, f"could not decode image: {e}")
+    log.info("[%s] flux2 batch of %d", call_id, len(items))
+    t0 = time.time()
+    try:
+        res = flux2_stage.run_batch(mm, items, call_id)
+    except InsufficientMemory as e:
+        raise HTTPException(507, str(e))
+    except Exception as e:
+        log.exception("[%s] failed", call_id)
+        raise HTTPException(500, f"{type(e).__name__}: {e}")
+    return {"call_id": call_id, "wall_seconds": round(time.time() - t0, 2),
+            "results": [{"image_png_b64": image_to_b64_png(r["image"]), "seconds": r["seconds"],
+                         "vram_peak_gb": r["vram_peak_gb"]} for r in res]}
 
 
 @app.post("/llm/chat")
