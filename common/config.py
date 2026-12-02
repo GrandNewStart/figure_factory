@@ -27,6 +27,9 @@ QWEN21_RESIDENT_GB = 7.3
 # Text encoder pinned in CPU RAM: MemAvailable drops by ~22.5GB once it is loaded (2026-11-28).
 QWEN21_TE_RAM_GB = 22.5
 QWEN21_TE_RAM_LOAD_PEAK_GB = 1.0
+# Pin the whole text encoder up front (fast transfers). WSL caps pinned host memory (~14GB on a 28GB VM),
+# so a WSL host sets VF_TE_PIN=0: each layer is pinned only while it is copied (same weights and output, slower).
+TE_PIN_MEMORY = os.environ.get("VF_TE_PIN", "1") != "0"
 
 # System RAM that must stay available after any model load (the box froze once when it didn't).
 RAM_FLOOR_GB = float(os.environ.get("VF_RAM_FLOOR_GB", "3.0"))

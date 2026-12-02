@@ -125,7 +125,8 @@ def _load_text_encoder(mm) -> tuple:
     path = config.QWEN21["base"]
     te = Qwen3VLForConditionalGeneration.from_pretrained(path / "text_encoder", dtype=torch.bfloat16)
     te.eval()
-    apply_group_offloading(te, onload_device=torch.device("cuda"), offload_type="leaf_level", use_stream=True)
+    apply_group_offloading(te, onload_device=torch.device("cuda"), offload_type="leaf_level", use_stream=True,
+                           low_cpu_mem_usage=not config.TE_PIN_MEMORY)
     return te, Qwen3VLProcessor.from_pretrained(path / "processor")
 
 
