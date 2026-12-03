@@ -53,7 +53,7 @@ app = FastAPI(title="Vision Factory GPU services", version="0.1.0")
 class GenerateRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     negative_prompt: str | None = None
-    model: Literal["turbo", "base"] = "turbo"
+    model: Literal["turbo", "base", "flux2"] = "turbo"
     references: list[str] = Field(default_factory=list, max_length=10,
                                   description="base64 PNG/JPEG reference images (identity, outfit, etc.)")
     width: int | None = Field(None, ge=256, le=config.MAX_SIDE)
@@ -185,6 +185,25 @@ def generate(req: GenerateRequest):
 
     t0 = time.time()
     log.info("[%s] generate model=%s refs=%d rgba=%s", call_id, req.model, len(refs), req.rgba)
+    if req.model == "flux2":
+        if flux2_stage.TE_NAME not in mm.specs:
+            raise HTTPException(404, "FLUX.2 klein weights are not installed on this workstation")
+        try:
+            with flux2_stage.use(mm, f"generate:{call_id}") as engine:
+                img, meta = engine.generate(prompt=req.prompt, references=refs, width=req.width, height=req.height,
+                                            steps=req.steps, seed=req.seed, control_image=control_img, rgba=req.rgba,
+                                            init_image=init_img, extra_controls=extras)
+        except flux2_stage.Unsupported as e:
+            raise HTTPException(422, str(e))
+        except InsufficientMemory as e:
+            raise HTTPException(507, str(e))
+        except Exception as e:
+            log.exception("[%s] flux2 failed", call_id)
+            raise HTTPException(500, f"{type(e).__name__}: {e}")
+        meta["wall_seconds"] = round(time.time() - t0, 2)
+        log.info("[%s] flux2 done in %.1fs (gpu %.1fs, peak %.1fGB, pose LoRA %s)", call_id, meta["wall_seconds"],
+                 meta["gpu_seconds"], meta["vram_peak_gb"], meta["pose_lora"])
+        return GenerateResponse(call_id=call_id, image_png_b64=image_to_b64_png(img), meta=meta)
     try:
         names = [f"qwen21-{req.model}"] + ([cn_stage.NAME] if control_img is not None else [])
         with mm.use(names, job=f"generate:{call_id}", exclusive=True) as models:
@@ -313,6 +332,16 @@ class RefineRequest(BaseModel):
     regions_hint: dict | None = Field(None, description="from a 3D scene: {pose: its skeleton (normalised), "
                                                         "visibility: {face|left_hand|right_hand: visible|partial|"
                                                         "hidden}}; replaces the LLM check where DWPose agrees")
+    model: Literal["turbo", "base", "flux2"] = "turbo"
+
+
+def _engine(model: str, job: str):
+    """The image engine for refine / inpaint: Qwen-Image (turbo / base) or FLUX.2 klein."""
+    if model == "flux2":
+        if flux2_stage.TE_NAME not in mm.specs:
+            raise HTTPException(404, "FLUX.2 klein weights are not installed on this workstation")
+        return flux2_stage.use(mm, job)
+    return mm.use(f"qwen21-{model}", job=job, exclusive=True)
 
 
 @app.post("/refine")
@@ -348,7 +377,7 @@ def refine(req: RefineRequest):
             skipped += hidden
         regs = checked + regs
         if regs:
-            with mm.use("qwen21-turbo", job="refine", exclusive=True) as engine:
+            with _engine(req.model, "refine") as engine:
                 out = refine_stage.refine(engine, base, regs, identity=ident, style=req.style, seed=req.seed)
         else:
             out = base
@@ -373,6 +402,7 @@ class InpaintRequest(BaseModel):
     identity_b64: str | None = Field(None, description="identity reference, for edits that touch the face")
     method: Literal["edit", "inpaint"] = "edit"
     seed: int = 0
+    model: Literal["turbo", "base", "flux2"] = "turbo"
 
 
 @app.post("/inpaint")
@@ -386,12 +416,20 @@ def inpaint(req: InpaintRequest):
     except Exception as e:
         raise HTTPException(422, f"could not decode image: {e}")
     t0 = time.time()
-    names = ["qwen21-turbo"] + ([cn_stage.NAME] if req.method == "inpaint" else [])
+    if req.model == "flux2" and req.method == "inpaint":
+        raise HTTPException(422, "'regenerate the area from scratch' needs Qwen-Image's ControlNet; FLUX.2 can only "
+                                 "do the crop-and-edit method")
     try:
-        with mm.use(names, job="inpaint", exclusive=True) as models:
-            out, meta = inpaint_stage.edit_area(models[0], img, mask, req.instruction, method=req.method,
-                                                control=models[1] if req.method == "inpaint" else None,
-                                                identity=ident, seed=req.seed)
+        if req.model == "flux2":
+            with _engine("flux2", "inpaint") as engine:
+                out, meta = inpaint_stage.edit_area(engine, img, mask, req.instruction, method="edit",
+                                                    identity=ident, seed=req.seed)
+        else:
+            names = [f"qwen21-{req.model}"] + ([cn_stage.NAME] if req.method == "inpaint" else [])
+            with mm.use(names, job="inpaint", exclusive=True) as models:
+                out, meta = inpaint_stage.edit_area(models[0], img, mask, req.instruction, method=req.method,
+                                                    control=models[1] if req.method == "inpaint" else None,
+                                                    identity=ident, seed=req.seed)
         over = inpaint_stage.overlay(out, mask)
     except inpaint_stage.MaskError as e:
         raise HTTPException(422, str(e))
