@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vision Factory · 3D scene editor</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js" } }</script>
+</head>
+<body>
+  <!-- Stand-alone page for the 3D scene editor (until the scene step uses it): pose, frame, export, and check
+       the export by running DWPose on the shaded render. Nothing is saved to the workspace. -->
+  <header class="topbar">
+    <div class="brand">Vision Factory <span class="muted">3D scene editor (preview)</span></div>
+    <div class="row"><button id="open" class="btn primary">Open the editor</button><a class="btn" href="/">Back to review</a></div>
+  </header>
+  <main class="main" id="out" style="padding:18px">
+    <div class="empty">Open the editor, pose the body, frame the shot and press “Export and check”.</div>
+  </main>
+  <script type="module">
+    import { openSceneEditor } from "/body3d.js";
+    const q = new URLSearchParams(location.search);
+    const W = +(q.get("w") || 896), H = +(q.get("h") || 1152);
+    let last = null;
+    const img = (b64, label) => `<figure style="margin:0"><img src="data:image/png;base64,${b64}" style="max-width:100%;max-height:420px;border:1px solid var(--line);border-radius:6px"><figcaption class="hint">${label}</figcaption></figure>`;
+    async function check(out) {
+      const r = await fetch("/api/scene/check", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pose: out.pose, render_png_b64: out.images.render }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.detail || `HTTP ${r.status}`);
+      return j;
+    }
+    async function show(out) {
+      last = out; window.__sceneExport = out;
+      const el = document.getElementById("out");
+      el.innerHTML = `<div class="card">Checking the render with DWPose…</div>`;
+      let c;
+      try { c = await check(out); } catch (e) { el.innerHTML = `<div class="card error">${e.message}</div>`; return; }
+      window.__sceneCheck = c;
+      const v = out.visibility, s = (k) => `${k.replace("_", " ")}: <b>${v[k].state}</b> (${Math.round(v[k].visible_fraction * 100)}% visible)`;
+      el.innerHTML = `
+        <div class="card"><h3 style="margin-top:0">Export</h3>
+          <div>DWPose on the render vs. the exported skeleton: body <b>${c.pose_similarity ?? "–"}</b>
+            over ${c.joints_compared ?? 0} joints${c.least_matching?.length ? ` (least matching: ${c.least_matching.join(", ")})` : ""};
+            hands: ${Object.entries(c.hands).map(([k, h]) => `${k.replace("_", " ")} ${h.error == null ? "–" : h.error.toFixed(3)}`).join(", ")}
+            <span class="hint">(mean point distance / hand size)</span></div>
+          <div class="hint">${["face", "left_hand", "right_hand"].map(s).join(" · ")}</div>
+          <div class="hint">camera: ${out.scene.camera.type}${out.scene.camera.focal_mm ? `, ${out.scene.camera.focal_mm} mm` : ""} · body: ${out.scene.model.gender}</div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:12px">
+            ${img(out.images.render, "shaded render")}${img(c.skeleton_png_b64, "skeleton (exported, as the image model gets it)")}
+            ${img(c.detected_overlay_png_b64, "DWPose on the render")}${img(out.images.depth, "depth")}
+            ${img(out.images.normal, "normals")}${img(out.images.mask, "silhouette")}
+          </div>
+          <details style="margin-top:12px"><summary>scene JSON</summary><pre style="white-space:pre-wrap;font-size:11px">${JSON.stringify(out.scene, null, 1)}</pre></details>
+          <div class="row" style="margin-top:12px"><button class="btn primary" id="again">Edit this scene again</button></div>
+        </div>`;
+      document.getElementById("again").onclick = () => open(out.scene);
+    }
+    function open(scene = null) {
+      window.__sceneEditor = null;
+      openSceneEditor({ width: W, height: H, scene, title: "3D scene", saveLabel: "Export and check", onSave: async (out) => { show(out); } })
+        .then((ed) => { window.__sceneEditor = ed; });
+    }
+    document.getElementById("open").onclick = () => open(last?.scene);
+    if (q.has("open")) open();
+  </script>
+</body>
+</html>

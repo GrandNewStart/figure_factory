@@ -1,0 +1,1 @@
+three 0.187.0 (npm, tarball sha512 verified against the registry), MIT; files: build/three.module.js, build/three.core.js, examples/jsm/controls/{OrbitControls,TransformControls}.js, examples/jsm/loaders/GLTFLoader.js, examples/jsm/utils/{BufferGeometryUtils,SkeletonUtils}.js

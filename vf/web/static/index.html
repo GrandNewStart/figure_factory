@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#171a21">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="VF Review">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="icon" href="/icon-180.png">
+  <title>Vision Factory · Review</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js" } }</script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Vision Factory <span class="muted">review</span></div>
+    <div class="row top-r">
+      <div id="health" class="health">workstation …</div>
+      <button class="btn small menu-btn" id="menuBtn" aria-label="Menu">⋯</button>
+      <div class="top-actions"><button class="btn small" id="pgBtn">Playground</button><button class="btn small" id="libBtn">Library</button><a class="btn small" href="/scene.html" target="_blank">3D scene editor (preview)</a></div>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <button id="newBtn" class="btn primary wide">+ New request</button>
+      <div class="cat-filter" id="catFilter">
+        <button class="btn small primary" data-filter="">All</button><button class="btn small" data-filter="identity">Identity</button><button class="btn small" data-filter="pose">Pose</button><button class="btn small" data-filter="generate">Generate</button><button class="btn small" data-filter="refine">Refine</button><button class="btn small" data-filter="matte">Matte</button>
+      </div>
+      <div id="reqList" class="req-list"></div>
+    </aside>
+
+    <main id="main" class="main">
+      <div class="empty">Select a request, or start a new one.</div>
+    </main>
+  </div>
+
+  <!-- library: saved identities, poses and images (workspace/identities, poses, images) -->
+  <div id="libModal" class="modal hidden">
+    <div class="modal-card lib">
+      <div class="lib-top">
+        <h2>Library</h2>
+        <div class="lib-tabs"><button class="btn small" data-libtab="identity">Identities</button><button class="btn small" data-libtab="pose">Poses</button><button class="btn small" data-libtab="image">Images</button></div>
+        <button class="btn small" id="libClose">Close</button>
+      </div>
+      <div class="hint lib-hint" id="libHint"></div>
+      <div class="lib-grid" id="libGrid"></div>
+    </div>
+  </div>
+
+  <!-- new request: one category per request (identity / pose / generate / refine / matte) -->
+  <div id="newModal" class="modal hidden">
+    <form id="newForm" class="modal-card">
+      <h2>New request</h2>
+      <input type="hidden" name="category" value="identity">
+      <div class="row cat-tabs">
+        <button type="button" class="btn small primary" data-cat="identity">Identity</button>
+        <button type="button" class="btn small" data-cat="pose">Pose</button>
+        <button type="button" class="btn small" data-cat="generate">Generate</button>
+        <button type="button" class="btn small" data-cat="refine">Refine</button>
+        <button type="button" class="btn small" data-cat="matte">Matte</button>
+      </div>
+      <div class="hint" data-cathint></div>
+
+      <label data-for="identity pose generate">
+        <span data-prompt-label></span>
+        <textarea name="prompt" rows="3"></textarea>
+      </label>
+      <label data-for="identity">Reference image(s) <span class="muted">optional: build the character from a photo</span>
+        <input type="file" name="images" accept="image/*" multiple data-files="identity">
+      </label>
+      <div class="asset-field" data-for="identity generate">
+        <span data-identity-label>Saved identity</span>
+        <input type="hidden" name="identity_asset">
+        <div class="row"><span class="chosen" data-chosen="identity">none</span>
+          <button type="button" class="btn small" data-pick="identity">Choose…</button>
+          <button type="button" class="btn small hidden" data-clear="identity">Clear</button></div>
+      </div>
+      <div class="asset-field" data-for="pose generate">
+        <span data-pose-label>Saved pose</span>
+        <input type="hidden" name="pose_asset">
+        <div class="row"><span class="chosen" data-chosen="pose">none</span>
+          <button type="button" class="btn small" data-pick="pose">Choose…</button>
+          <button type="button" class="btn small hidden" data-clear="pose">Clear</button></div>
+      </div>
+      <div class="asset-field" data-for="refine matte">Image <span class="muted">from the library, or from your disk below</span>
+        <input type="hidden" name="image_kind"><input type="hidden" name="image_id"><input type="hidden" name="image_role">
+        <div class="row"><span class="chosen" data-chosen="image">none</span>
+          <button type="button" class="btn small" data-pick="image">Choose…</button>
+          <button type="button" class="btn small hidden" data-clear="image">Clear</button></div>
+      </div>
+      <label data-for="refine matte">Image from disk
+        <input type="file" name="images" accept="image/*" data-files="image">
+      </label>
+      <label data-for="identity pose generate refine">Image model <span class="muted">for every image this request
+        generates; each step's card can switch it for an attempt</span>
+        <select name="image_model" id="newModel"></select>
+      </label>
+      <div class="row end">
+        <button type="button" class="btn" id="newCancel">Cancel</button>
+        <button type="submit" class="btn primary">Start</button>
+      </div>
+      <div id="newError" class="error"></div>
+    </form>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
