@@ -1,8 +1,11 @@
-# Vision Factory — System Documentation
+# figure_factory — System Documentation
 
-_Version as of 2026-11-29. Describes the system as implemented, not as planned._
+_Version as of 2026-12-04. Describes the system as implemented, not as planned._
 
-Vision Factory produces images of **one consistent character in a chosen pose, with the background
+**Goal:** a light-weight agentic system that consistently generates human figures in instructed poses. It
+targets a 16 GB VRAM system: a single 16 GB GPU is enough. (Named Vision Factory until 2026-12-04.)
+
+figure_factory produces images of **one consistent character in a chosen pose, with the background
 removed** (RGBA PNG). Every step runs on local hardware, and every intermediate result is reviewed by a
 person before the pipeline continues. Every attempt is archived with full provenance.
 

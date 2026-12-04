@@ -1,4 +1,4 @@
-// Vision Factory review UI. No build step; talks to vf/web/server.py.
+// figure_factory review console. No build step; talks to vf/web/server.py.
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const api = async (path, opts = {}) => {

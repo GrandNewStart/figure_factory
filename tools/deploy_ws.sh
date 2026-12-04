@@ -4,8 +4,8 @@
 #
 # Settings come from the environment or from a git-ignored .deploy.env next to this repo's README:
 #   VF_DEPLOY_HOST   ssh host (alias) of the workstation           default: vf-ws
-#   VF_CONSOLE_DIR   console folder on it, relative to ~           default: Desktop/vision_factory
-#   VF_SERVICE_DIR   GPU service folder on it, relative to ~       default: Desktop/vision_factory_services
+#   VF_CONSOLE_DIR   console folder on it, relative to ~           default: figure_factory
+#   VF_SERVICE_DIR   GPU service folder on it, relative to ~       default: figure_factory
 #   VF_CONSOLE_URL   the console's URL, for the "is anything running?" check   (required)
 #   VF_API_URL       the GPU service's URL, for --restart-gpu      (required with --restart-gpu)
 #
@@ -19,8 +19,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -f .deploy.env ] && . ./.deploy.env
 HOST=${VF_DEPLOY_HOST:-vf-ws}
-CDIR=${VF_CONSOLE_DIR:-Desktop/vision_factory}
-SDIR=${VF_SERVICE_DIR:-Desktop/vision_factory_services}
+CDIR=${VF_CONSOLE_DIR:-figure_factory}
+SDIR=${VF_SERVICE_DIR:-figure_factory}
 : "${VF_CONSOLE_URL:?set VF_CONSOLE_URL (e.g. in .deploy.env) to the console URL, e.g. http://10.0.0.2:8765}"
 MODE=${1:-}
 

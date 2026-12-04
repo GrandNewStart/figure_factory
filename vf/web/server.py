@@ -34,7 +34,7 @@ from ..workspace import Request
 log = logging.getLogger("vf.web")
 STATIC = Path(__file__).parent / "static"
 
-app = FastAPI(title="Vision Factory review")
+app = FastAPI(title="figure_factory review console")
 orc = Orchestrator()
 try:   # playground runs left queued/running by a stop can't be running now
     playground.mark_interrupted()

@@ -115,7 +115,7 @@ def build(src: Path, out_dir: Path, gender: str) -> dict:
     mesh_node = len(nodes)
     nodes.append({"name": f"smplx_{gender}", "mesh": 0, "skin": 0})
     gltf = {
-        "asset": {"version": "2.0", "generator": "vision_factory build_smplx_assets.py"},
+        "asset": {"version": "2.0", "generator": "figure_factory build_smplx_assets.py"},
         "scene": 0,
         "scenes": [{"nodes": [0, mesh_node]}],
         "nodes": nodes,

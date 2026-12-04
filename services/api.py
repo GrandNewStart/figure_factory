@@ -1,4 +1,4 @@
-"""Vision Factory GPU service (workstation side).
+"""figure_factory GPU service (workstation side).
 
 Stateless: every request carries its own inputs (prompt, params, base64 images) and gets its
 outputs back in the response. Nothing request-specific is written to disk; the only state kept
@@ -46,7 +46,7 @@ if flux2_stage.PATH.exists():   # EXPERIMENTAL (pose bake-off, 2026-12-02): only
     for spec in flux2_stage.specs():
         mm.register(spec)
 
-app = FastAPI(title="Vision Factory GPU services", version="0.1.0")
+app = FastAPI(title="figure_factory GPU service", version="0.1.0")
 
 
 # ---- schemas -------------------------------------------------------------------------------------

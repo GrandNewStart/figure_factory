@@ -1,1 +1,1 @@
-"""Vision Factory orchestrator (Mac side): workspace, review state machine, agent, CLI."""
+"""figure_factory console: orchestrator, workspace, review state machine, agent, CLI."""
