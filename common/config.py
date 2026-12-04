@@ -1,4 +1,4 @@
-"""Static configuration for the Vision Factory services (workstation side)."""
+"""Static configuration for the figure_factory GPU service (workstation side)."""
 import os
 from pathlib import Path
 
