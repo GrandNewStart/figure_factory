@@ -1,5 +1,14 @@
-.venv/
+# data and weights: never committed
+workspace/
+playground/
 models/
 logs/
+# local environments and settings
+.venv*/
+.deploy.env
+.env
+.claude/
+# build / OS noise
 __pycache__/
 *.pyc
+.DS_Store

@@ -14,7 +14,6 @@ dl Qwen/Qwen-Image-2.1-Turbo --exclude "text_encoder/*"
 dl alibaba-pai/Qwen-Image-2.1-Fun-Controlnet-Union
 dl yzd-v/DWPose --include dw-ll_ucoco_384.onnx --include yolox_l.onnx
 dl ZhengPeng7/BiRefNet_HR-matting
-dl Bingsu/adetailer --include face_yolov8m.pt --include hand_yolov8s.pt
 dl Qwen/Qwen3.5-9B
 # optional second image model (selectable per generation); gated: accept the terms first
 dl black-forest-labs/FLUX.2-klein-9B --exclude flux-2-klein-9b.safetensors || echo "skipped FLUX.2 klein (gated: accept its terms on Hugging Face, then re-run)"

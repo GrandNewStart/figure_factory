@@ -1,0 +1,19 @@
+# figure_factory review console as a systemd *user* unit (data in workspace/ and playground/ of the checkout).
+#   cp deploy/vf-web.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now vf-web
+# Settings (VF_WEB_HOST, VF_WEB_PORT, VF_API_URLS, ...) go in ~/.config/figure_factory.env.
+[Unit]
+Description=figure_factory review console (FastAPI, :8765)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/figure_factory
+EnvironmentFile=-%h/.config/figure_factory.env
+ExecStart=%h/figure_factory/.venv/bin/python -m vf.web
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
