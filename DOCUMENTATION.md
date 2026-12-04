@@ -83,7 +83,8 @@ console spreads work over both (§7.6).
 diagram's "Mac" box is now the `vf-web` service on vf-ws: the review server, orchestrator, agent prompts and
 `workspace/` live in `~/Desktop/vision_factory/` there, next to the GPU service. Any browser on the tailnet opens it
 at **http://<vf-ws-ip>:8765** (the Mac, the phone). The GPU services stay stateless; only the console holds data.
-The Mac keeps the source copy that is edited and deployed (§9), plus the old workspace as a backup snapshot taken at
+The Mac keeps the source copy that is edited and deployed (§9) — since 2026-12-04 the single git repository of
+console and GPU service (figure_factory; the workstations keep their two runtime folders, filled by `tools/deploy_ws.sh`) — plus the old workspace as a backup snapshot taken at
 the move (not used any more: never start the Mac console against it).
 
 - **Workstation: stateless compute.** Each call carries its inputs (prompt, parameters, base64
