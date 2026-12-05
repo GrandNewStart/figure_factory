@@ -1,4 +1,4 @@
-# figure_factory — System Documentation
+# Figure Factory — System Documentation
 
 _Version as of 2026-12-04. Describes the system as implemented, not as planned._
 
