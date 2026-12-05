@@ -12,8 +12,6 @@ it into the pose, fix faces and hands, and cut it out. A person reviews every st
 adjust in plain words, redo, edit an area, go back), so the same character stays consistent across many poses.
 Everything runs on your own hardware: no cloud APIs.
 
----
-
 ## Workflow Overview
 
 ### [STEP 1] IDENTITY
