@@ -139,7 +139,9 @@ class Assets:
             for a in by_role("identity_sheet")[:1]:   # the four views in one image
                 files.append(("sheet", read(a), ext(a)))
             return self.save("identity", files, {
-                "label": label, "description": (plan or {}).get("character_description"),
+                "label": label,   # the character as adjusted in the identity step, else the request's
+                "description": (inputs.get("character") or {}).get("description")
+                or (plan or {}).get("character_description"),
                 "generation_prompt": inputs.get("generation_prompt") or (plan or {}).get("generation_prompt"),
                 "identity_mode": inputs.get("mode"), "source": source})
         if step in ("pose", "scene"):

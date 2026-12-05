@@ -1,4 +1,8 @@
-# figure_factory
+# Figure Factory
+
+<p align="center">
+  <img src="./assets/logo.png" width="50%" title="Figure Factory"/>
+</p>
 
 **A light-weight agentic system that consistently generates human figures in instructed poses.**
 It targets a 16 GB VRAM system: if you own a GPU that has only 16 GB, that's enough.
@@ -8,15 +12,65 @@ it into the pose, fix faces and hands, and cut it out. A person reviews every st
 adjust in plain words, redo, edit an area, go back), so the same character stays consistent across many poses.
 Everything runs on your own hardware: no cloud APIs.
 
+---
+
+## Workflow Overview
+
+### [STEP 1] IDENTITY
+
+Generate a character from a text prompt or a reference photo, as a standard front image plus left / back /
+right turnaround views. Saved to a library and reused in later images.
+
+<p align="center">
+  <img src="./assets/01.png" width="20%" title="step 1"/>
+  <img src="./assets/02.png" width="20%" title="step 1"/>
+  <img src="./assets/03.png" width="20%" title="step 1"/>
+  </br>
+  You can generate a figure, then adjust certain features on your will.
+</p>
+
+<p align="center">
+  <img src="./assets/04.png" width="60%" title="step 1"/>
+  </br>
+  Once you're good with front-facing profile, generate remaining 3 profiles to complete the IDENTITY step.
+</p>
+
+### [STEP 2] POSE
+
+Generate a skeleton from a photo, from text, or from a posable 3D body (SMPL-X) with a camera, edited in the
+browser by mouse or touch.
+
+<p align="center">
+  <img src="./assets/05.png" width="25%" title="step 2" />
+</p>
+
+### [STEP 3] GENERATE
+
+Regenerate the saved character in the saved pose (ControlNet, or FLUX.2 klein with a pose LoRA), with the view
+and pose also described in words so unusual poses and back views come out right; a pose-match score from DWPose.
+
+<p align="center">
+  <img src="./assets/06.png" width="25%" title="step 3" />
+</p>
+
+### [STEP 4] REFINE
+
+Detect the face and hands of the figure and correct what is not represented properly. This is because image models often struggle with hands.
+
+<p align="center">
+  <img src="./assets/07.png" width="25%" title="step 4" />
+</p>
+
+### [STEP 5] MATTTE
+
+Finally, you remove the background and get the cropped out png file of your figure. Enjoy!
+
+<p align="center">
+  <img src="./assets/08.png" width="25%" title="step 5" />
+</p>
+
 ## What it does
 
-- **Identity:** a character from a text prompt or a reference photo, as a standard front image plus left / back /
-  right turnaround views. Saved to a library and reused in later images.
-- **Pose:** a skeleton from a photo, from text, or from a posable 3D body (SMPL-X) with a camera, edited in the
-  browser by mouse or touch.
-- **Generate:** the saved character in the saved pose (ControlNet, or FLUX.2 klein with a pose LoRA), with the view
-  and pose also described in words so unusual poses and back views come out right; a pose-match score from DWPose.
-- **Refine and matte:** faces and hands restored (only the visible ones); background removed to a transparent PNG.
 - **Area edits:** paint a region and say what it should become; only that region changes.
 - **Agent:** a local vision-language model (Qwen3.5-9B) writes the plan, revises prompts from feedback, describes
   poses and checks renders. Every decision and image is logged; nothing is overwritten.
@@ -54,14 +108,14 @@ flowchart LR
 
 ## Requirements
 
-| | GPU service | Console |
-|---|---|---|
-| OS | Linux (tested on Ubuntu 24.04; WSL2 works) | anything with Python |
-| GPU | NVIDIA, **16 GB VRAM**; Ada or Blackwell for FP8 (tested: RTX 5060 Ti 16 GB) | none |
-| Driver | CUDA 13 capable | — |
-| RAM | ~30 GB system RAM | small |
-| Disk | ~110 GB for the model weights | small (plus your images) |
-| Python | 3.12 | 3.12+ |
+|        | GPU service                                                                  | Console                  |
+| ------ | ---------------------------------------------------------------------------- | ------------------------ |
+| OS     | Linux (tested on Ubuntu 24.04; WSL2 works)                                   | anything with Python     |
+| GPU    | NVIDIA, **16 GB VRAM**; Ada or Blackwell for FP8 (tested: RTX 5060 Ti 16 GB) | none                     |
+| Driver | CUDA 13 capable                                                              | —                        |
+| RAM    | ~30 GB system RAM                                                            | small                    |
+| Disk   | ~110 GB for the model weights                                                | small (plus your images) |
+| Python | 3.12                                                                         | 3.12+                    |
 
 Both can run on the same machine.
 
@@ -152,20 +206,20 @@ go elsewhere when another service is free. Details: [docs §7.6](docs/07-gpu-ser
 
 ## Configuration
 
-| Variable | Used by | Default | Meaning |
-|---|---|---|---|
-| `FF_HOST`, `FF_PORT` | GPU service | `127.0.0.1`, `8000` | listen address |
-| `FF_VRAM_BUDGET_GB` | GPU service | `14.5` | VRAM the model manager plans against |
-| `FF_RAM_FLOOR_GB` | GPU service | `3.0` | system RAM that must stay free after any model load |
-| `FF_TE_PIN` | GPU service | `1` | `0` on WSL (it caps pinned memory): pin the text encoder layer by layer |
-| `FF_AVOID` | GPU service | — | call kinds this host should get only when no other is free: `control`, `refine`, `flux2` |
-| `FF_WEB_HOST`, `FF_WEB_PORT` | console | `127.0.0.1`, `8765` | listen address |
-| `FF_API_URLS` | console | — | GPU services, `label=url,label=url,…` (any number) |
-| `FF_HOST_AVOID` | console | — | the same as `FF_AVOID`, set from the console: `label=control+refine,…` |
-| `FF_WORKERS` | console | 2 × hosts (≥ 4) | actions the console runs at once |
-| `FF_API_URL` | console, tools | `http://127.0.0.1:8000` | a single GPU service |
-| `FF_WORKSPACE` | console | `./workspace` | requests and the library (use another folder for tests) |
-| `FF_PLAYGROUND` | console | `./playground` | playground runs |
+| Variable                     | Used by        | Default                 | Meaning                                                                                  |
+| ---------------------------- | -------------- | ----------------------- | ---------------------------------------------------------------------------------------- |
+| `FF_HOST`, `FF_PORT`         | GPU service    | `127.0.0.1`, `8000`     | listen address                                                                           |
+| `FF_VRAM_BUDGET_GB`          | GPU service    | `14.5`                  | VRAM the model manager plans against                                                     |
+| `FF_RAM_FLOOR_GB`            | GPU service    | `3.0`                   | system RAM that must stay free after any model load                                      |
+| `FF_TE_PIN`                  | GPU service    | `1`                     | `0` on WSL (it caps pinned memory): pin the text encoder layer by layer                  |
+| `FF_AVOID`                   | GPU service    | —                       | call kinds this host should get only when no other is free: `control`, `refine`, `flux2` |
+| `FF_WEB_HOST`, `FF_WEB_PORT` | console        | `127.0.0.1`, `8765`     | listen address                                                                           |
+| `FF_API_URLS`                | console        | —                       | GPU services, `label=url,label=url,…` (any number)                                       |
+| `FF_HOST_AVOID`              | console        | —                       | the same as `FF_AVOID`, set from the console: `label=control+refine,…`                   |
+| `FF_WORKERS`                 | console        | 2 × hosts (≥ 4)         | actions the console runs at once                                                         |
+| `FF_API_URL`                 | console, tools | `http://127.0.0.1:8000` | a single GPU service                                                                     |
+| `FF_WORKSPACE`               | console        | `./workspace`           | requests and the library (use another folder for tests)                                  |
+| `FF_PLAYGROUND`              | console        | `./playground`          | playground runs                                                                          |
 
 ## Project structure
 
@@ -185,15 +239,15 @@ docs/               the full system documentation and design record, one file pe
 The code is MIT-licensed ([LICENSE](LICENSE)). The model weights are **not** part of this repository and keep their
 own licenses, several of them non-commercial:
 
-| Model | Use | License |
-|---|---|---|
-| Qwen-Image-2.1 / -Turbo, Fun ControlNet-Union | generation, edits, pose control | Qwen Research (non-commercial) |
-| FLUX.2 klein 9B (optional) | generation, edits | FLUX Non-Commercial (gated) |
-| RefControl pose LoRA for FLUX.2 klein | pose from a skeleton | Apache-2.0 |
-| Qwen3.5-9B | agent (vision-language) | Apache-2.0 |
-| DWPose | whole-body keypoints | Apache-2.0 |
-| BiRefNet HR matting | background removal | MIT |
-| SMPL-X (optional, not downloaded by the script) | 3D body for posing | research license, registration required |
+| Model                                           | Use                             | License                                 |
+| ----------------------------------------------- | ------------------------------- | --------------------------------------- |
+| Qwen-Image-2.1 / -Turbo, Fun ControlNet-Union   | generation, edits, pose control | Qwen Research (non-commercial)          |
+| FLUX.2 klein 9B (optional)                      | generation, edits               | FLUX Non-Commercial (gated)             |
+| RefControl pose LoRA for FLUX.2 klein           | pose from a skeleton            | Apache-2.0                              |
+| Qwen3.5-9B                                      | agent (vision-language)         | Apache-2.0                              |
+| DWPose                                          | whole-body keypoints            | Apache-2.0                              |
+| BiRefNet HR matting                             | background removal              | MIT                                     |
+| SMPL-X (optional, not downloaded by the script) | 3D body for posing              | research license, registration required |
 
 So the system as configured is for personal and research use.
 

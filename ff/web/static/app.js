@@ -337,6 +337,7 @@ function stepBody(l) {
       if (inp.mode === "reference") h += inp.edits?.length
         ? `<div class="adv info">Edits applied to your reference, in order: ${inp.edits.map((e, i) => `${i + 1}. ${esc(e)}`).join(" ")}</div>`
         : `<div class="hint">Adjust with an appearance change (e.g. "make the suit navy, add glasses") to edit this reference, or with "left / right person", "face only", "whole image" to change the crop (a crop change starts again from your upload).</div>`;
+      h += characterSheet(inp);
       h += viewsRow(l);
       if (staged() && !l.error) h += `<div class="hint" style="margin-top:6px">This is the character's front. Accepting it generates the left view next, then back and right, each reviewed on its own.</div>`;
       break;
@@ -455,6 +456,17 @@ function earlierAttempts(l) {   // the other results of this step, newest first,
 }
 
 // The image model an attempt used (area edits: the model of the edit itself).
+// The identity's JSON character sheet (the identity image's prompt), rebuilt from the whole history by the local LLM.
+function characterSheet(inp) {
+  const sh = inp.character_sheet;
+  if (!sh) return "";
+  let h = `<h3 style="margin-top:12px">Character sheet <span class="muted" style="font-weight:normal">sent to the image model as JSON; later entries in the history win</span></h3>`;
+  h += `<div class="kv">${Object.entries(sh).map(([k, v]) => `<div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>`).join("")}</div>`;
+  const hist = inp.character_history || [];
+  if (hist.length) h += `<details><summary>History (${hist.length})</summary><ol>${hist.map((x) => `<li><span class="muted">${esc(x.source)}</span> ${esc(x.text)}</li>`).join("")}</ol></details>`;
+  return h;
+}
+
 function attemptModel(l) {
   const i = l.inputs || {};
   return (i.mode === "inpaint" && i.inpaint?.model) || i.params?.model || i.model || state.view.summary.image_model || "turbo";

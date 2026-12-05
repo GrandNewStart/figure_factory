@@ -32,7 +32,8 @@ VIEW_TEXT = {
             "outfit; the face is not visible",
 }
 PROMPT = ("the person in the reference image, {desc}, {stand}, {view}, full body in frame, plain light-grey studio "
-          "background, photorealistic studio photo")
+          "background, {style}")
+DEFAULT_STYLE = "photorealistic studio photo"
 
 # ---- standing skeleton seen from 4 sides --------------------------------------------------------------------------
 # A canonical 3D figure (m, y up, facing +z = the camera; image x right = +x, so the person's right side is at -x),
@@ -113,20 +114,30 @@ def _control(kind: str, w: int, h: int) -> bytes:
     return _skeleton_cache[key]
 
 
-def generate_views(identity: bytes, description: str | None, seed: int, views=VIEWS, model: str | None = None) -> dict:
-    """{view: {"png", "seed", "tries", "facing", "gpu_seconds", "meta"}}; a view that failed has "error" instead."""
+def _style(style: str | None) -> str:
+    """The identity's style for the view prompt (an anime identity got photoreal views before); the rules plan's
+    placeholder style means nothing to the image model."""
+    s = (style or "").strip().rstrip(".")
+    return s if s and s.lower() != "as described in the request" else DEFAULT_STYLE
+
+
+def generate_views(identity: bytes, description: str | None, seed: int, views=VIEWS, model: str | None = None,
+                   style: str | None = None, prompt: str | None = None) -> dict:
+    """{view: {"png", "seed", "tries", "facing", "gpu_seconds", "meta"}}; a view that failed has "error" instead.
+    `prompt`: a complete prompt to use instead of PROMPT (the identity's JSON character sheet for the front image)."""
     w, h = config.IDENTITY_SIZE
     desc = (description or "").strip().rstrip(".")
     out = {}
     for i, view in enumerate(views):
         kind = "side" if view in ("left", "right") else view
         ref = _mirror(identity) if view == "left" else identity
-        prompt = PROMPT.format(desc=desc or "the same person", stand=STAND, view=VIEW_TEXT[kind])
+        text = prompt or PROMPT.format(desc=desc or "the same person", stand=STAND, view=VIEW_TEXT[kind],
+                                       style=_style(style))
         tries, gpu, faced, png, meta = 0, 0.0, None, None, {}
         try:
             for k in range(1 + (config.IDENTITY_VIEW_RETRIES if kind == "side" else 0)):
                 s = (seed + 101 * i + 7919 * k) % (2 ** 31)
-                params = dict(model=model or config.DRAFT_MODEL, prompt=prompt, references=[ref], control_image=_control(kind, w, h),
+                params = dict(model=model or config.DRAFT_MODEL, prompt=text, references=[ref], control_image=_control(kind, w, h),
                               control_scale=1.0, width=w, height=h, seed=s, ref_resolution=config.REF_RESOLUTION)
                 try:
                     png, meta = client.generate(**params)

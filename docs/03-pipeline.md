@@ -67,8 +67,8 @@ of step 4 follows the skeleton's aspect ratio (~1 MP, multiples of 32).
 
 | Mode         | Input                  | Process                                                                                                                                                                                                                   | Adjust                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A. generated | plan's identity prompt | `/generate` (neutral standing, plain background)                                                                                                                                                                          | LLM revises **both** the identity prompt and the generation prompt, so a character change reaches step 4 (carried in the log as `generation_prompt`)                                                                                                                                                                                                                                                                                                                                                         |
-| B. reference | uploaded image(s)      | **First attempt:** the LLM compares the upload with the plan's character description and writes an edit for every visible difference (outfit, hair, …), applied to the figure crop, so this step already shows the requested character. Then `/identity/analyze`: DWPose finds people → chooses one (largest / left / right / center) → face crop from face keypoints + figure cutout (BiRefNet) on light grey; warns about several people, small face, low resolution | **Crop keywords** (`left`, `right`, `center`, `largest`, `face only`, `original`, `figure`) re-crop the upload. **Appearance feedback** ("red leather jacket, short blonde hair") is turned by the LLM into an edit instruction; Qwen-Image edits the current identity image, the face crop is re-derived from the edited figure, and the same change goes into the generation prompt. Edits stack across attempts (listed in the log as `edits`); a crop change starts again from the upload and drops them |
+| A. generated | the JSON character sheet (below) | `/generate` with the sheet as the prompt, plus fixed shot (neutral standing, front view) and background keys | the LLM rebuilds the sheet from the whole history with the feedback appended, and rewrites the generation prompt to match it, so a character change reaches step 4 (carried in the log as `generation_prompt`) |
+| B. reference | uploaded image(s)      | **First attempt:** the LLM compares the upload with the plan's character description and writes an edit for every visible difference (outfit, hair, …), applied to the figure crop, so this step already shows the requested character. Then `/identity/analyze`: DWPose finds people → chooses one (largest / left / right / center) → face crop from face keypoints + figure cutout (BiRefNet) on light grey; warns about several people, small face, low resolution | **Crop keywords** (`left`, `right`, `center`, `largest`, `face only`, `original`, `figure`) re-crop the upload. **Appearance feedback** ("red leather jacket, short blonde hair") is turned by the LLM into an edit instruction; Qwen-Image edits the current identity image, the face crop is re-derived from the edited figure, and the same change goes into the generation prompt. Edits stack across attempts (listed in the log as `edits`); a crop change starts again from the upload and applies all of them again |
 | C. saved     | a saved identity (§5.4) | Copied from `identities/`; no generation (older requests: `reuse` links another request's identity)                                                                                                                       | not adjustable; "Use a saved identity" swaps in another one                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 Generation receives the identity images as **references** (Qwen-Image-2.1 keeps identity from
@@ -80,11 +80,44 @@ alone, for example "apply the descriptions of the prompt". The identity then loo
 appeared in the generated image. Since then, the first attempt applies the requested character, and the LLM gets the
 character description for every adjust. That first-attempt edit is applied again after a crop change.
 
+**Character sheet: the identity image's prompt is JSON (since 2026-12-05).** Adjusting a prompt step by step left
+contradictions behind (seen: "Convert the style to anime" became "A photorealistic portrait … Style: anime.", and the
+image stayed a photo). Now each identity attempt keeps `character_history`: the request, the accepted plan
+(description and style) and every identity adjust, oldest first. The local LLM (`agent.build_character`) rebuilds one
+`character_sheet` from the **whole** history on the first attempt and on every adjust; a later entry overrides an
+earlier one wherever they conflict, and no overridden value may remain. It also gets the previous sheet, to keep its
+wording stable for what the newest entry doesn't change.
+
+- Required keys: `style`, `sex`, `age`, `ethnicity`, `features`, `outfit`. The LLM adds any other key the character
+  needs (e.g. `hair`, `accessories`, `expression`). Values are strings; nothing about pose, background or framing.
+- Generated mode: the identity prompt is the sheet as JSON plus fixed `shot` and `background` keys set by code.
+- Reference mode: the sheet is built with the image as it looks now, which only fills what the history never
+  mentions (face, skin; hair or clothes if the history says nothing about them). Without that rule spelled out the
+  LLM described the upload's clothes and dropped a requested raincoat. The sheet is
+  rebuilt on the first attempt and whenever an adjust edits the image or changes the crop (a new person starts without
+  the old sheet or image). The standard front image's prompt is the sheet as JSON with `subject` ("the person in the
+  reference image"), `view`, `pose`, `framing` and `background` keys. Appearance edits stay image-edit instructions.
+- Turnaround views and the generate step keep prose prompts. `character` = `{description, style}` is derived from the
+  sheet (`steps.sheet_character`) for the consumers that take prose: refine's style, a saved identity's description and
+  the views' fallback (`steps.character(ctx)`). View feedback stays view-only and doesn't enter the history.
+- Older logs without a history get one rebuilt: request, plan, and the earlier attempt's prompt (or its image edits).
+- The console shows the sheet as a table on the identity card, with the history collapsed under it.
+- A/B on Qwen-Image-2.1 Turbo (2026-12-05, same seed, prose vs JSON prompt, a photo, an anime and a mixed case): the
+  JSON was followed as well as the prose (style, every garment and colour) and no JSON text was drawn into the image.
+
+**Views follow the image, not its prompt.** A prompt can ask for one style and the image show another (seen: "A
+photorealistic portrait … Style: anime." drew a photo, while the stored style said anime, so the left view came out
+anime). The turnaround views therefore take their style from the identity image itself (`agent.image_style`, one
+short local-LLM call per identity, reused by the other views), falling back to `character.style`. Adjusting a view
+revises its description **and** style (`agent.revise_view`); before, the feedback was only appended to the
+description, and the fixed style at the end of the prompt won. An identity adjust also resolves a prompt that already
+contradicts itself, in favour of the later, reviewer-added wording.
+
 **Standard front image from a reference (since 2026-12-02).** An upload is not used as it is: after the crop and
 the first-attempt edit, the step generates the character's **standard front image** with that crop as the reference,
 by the same method as the turnaround views (`turnaround.generate_views(…, views=["front"])`: standing front skeleton
 via the ControlNet, "standing still and upright, arms relaxed at the sides, … front view, full body, plain light-grey
-studio background", the plan's character description). The front becomes the identity (`identity_ref`, crop
+studio background", the character description and style as adjusted, see above). The front becomes the identity (`identity_ref`, crop
 `figure`, source `identity_front`) and the face crop is taken from it; the upload's crops stay logged as
 `identity_source` (and `identity_pre_edit` before an edit). Inputs carry `standardize: true`; appearance adjusts then
 edit the front image, a crop change generates the front again from the upload, and the feedback "keep the photo as
