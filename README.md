@@ -59,7 +59,7 @@ Detect the face and hands of the figure and correct what is not represented prop
   <img src="./assets/07.png" width="25%" title="step 4" />
 </p>
 
-### [STEP 5] MATTTE
+### [STEP 5] MATTE
 
 Finally, remove the background and get the cropped-out PNG file of your figure. Enjoy!
 
