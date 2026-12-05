@@ -47,7 +47,7 @@ browser by mouse or touch.
 ### [STEP 3] GENERATE
 
 Regenerate the saved character in the saved pose (ControlNet, or FLUX.2 klein with a pose LoRA), with the view
-and pose also described in words so unusual poses and back views come out right; a pose-match score from DWPose.
+and pose also described in words so unusual poses and back views come out right. Estimate a pose-match score from DWPose. Sometimes, the generated image won't match the pose at all.
 
 <p align="center">
   <img src="./assets/06.png" width="25%" title="step 3" />
@@ -63,13 +63,13 @@ Detect the face and hands of the figure and correct what is not represented prop
 
 ### [STEP 5] MATTTE
 
-Finally, you remove the background and get the cropped out png file of your figure. Enjoy!
+Finally, remove the background and get the cropped-out PNG file of your figure. Enjoy!
 
 <p align="center">
   <img src="./assets/08.png" width="25%" title="step 5" />
 </p>
 
-## What it does
+## It Also Supports...
 
 - **Area edits:** paint a region and say what it should become; only that region changes.
 - **Agent:** a local vision-language model (Qwen3.5-9B) writes the plan, revises prompts from feedback, describes
