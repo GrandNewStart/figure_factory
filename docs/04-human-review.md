@@ -3,7 +3,7 @@
 Every step ends in `awaiting_review` (or `failed`, which is reviewed the same way).
 
 **Stalled requests and Recover (since 2026-12-03).** A step's log is written only when it finishes. If the console
-or the workstation's services stop while a step runs (seen 2026-12-03: `Linger=no` on vf-ws stopped every user service
+or the workstation's services stop while a step runs (seen 2026-12-03: `Linger=no` on ff-ws stopped every user service
 whenever the last SSH session closed), the request stays `running` with no attempt to review, and Redo / Undo / going
 back all refuse it. The console shows such a request as **stalled** (status `running` but no action of this console
 behind it) with a **Recover** button (tap twice). `Orchestrator.recover` writes the cut-off attempt as a `failed` log

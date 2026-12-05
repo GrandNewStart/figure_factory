@@ -1,7 +1,7 @@
 """Measure VRAM / speed vs. reference count, reference resolution and VRAM mode, through the real
 engine (services/stages/generate.py). Results feed the estimator coefficients in common/config.py.
 
-Stop the API first (it holds the GPU):  systemctl --user stop vf-api
+Stop the API first (it holds the GPU):  systemctl --user stop ff-api
 Run:  .venv/bin/python -m tools.probe_refs [--quick]
 Out:  logs/probe_refs.jsonl (one line per run), logs/probe_refs/*.png
 """

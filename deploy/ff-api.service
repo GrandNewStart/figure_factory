@@ -1,7 +1,7 @@
 # figure_factory GPU service as a systemd *user* unit.
-#   cp deploy/vf-api.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now vf-api
+#   cp deploy/ff-api.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now ff-api
 #   sudo loginctl enable-linger $USER     # keep it running without a login session, and start it at boot
-# Settings (VF_HOST, VF_PORT, VF_VRAM_BUDGET_GB, ...) go in ~/.config/figure_factory.env. Adjust the paths if you
+# Settings (FF_HOST, FF_PORT, FF_VRAM_BUDGET_GB, ...) go in ~/.config/figure_factory.env. Adjust the paths if you
 # cloned the repository somewhere other than ~/figure_factory.
 [Unit]
 Description=figure_factory GPU service (FastAPI, :8000)

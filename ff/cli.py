@@ -1,18 +1,18 @@
 """Command-line review loop (the stand-in for the review UI).
 
-    vf new CATEGORY ["PROMPT"] [options]                   start a request: identity | pose | generate | refine | matte
-    vf session CATEGORY ["PROMPT"] [...]                   start + review interactively until done
-    vf session --resume [REQ]                              continue reviewing an existing request
-    vf accept | reject | adjust "FEEDBACK" | redo [--req REQ]
-    vf undo --to SEQ [--req REQ]
-    vf revisit SEQ [--req REQ]           go back to an earlier attempt (it is under review again)
-    vf status [REQ] · vf list · vf show [REQ] [SEQ]
-    vf assets [identity|pose|image] · vf assets --delete KIND ID   the library
+    ff new CATEGORY ["PROMPT"] [options]                   start a request: identity | pose | generate | refine | matte
+    ff session CATEGORY ["PROMPT"] [...]                   start + review interactively until done
+    ff session --resume [REQ]                              continue reviewing an existing request
+    ff accept | reject | adjust "FEEDBACK" | redo [--req REQ]
+    ff undo --to SEQ [--req REQ]
+    ff revisit SEQ [--req REQ]           go back to an earlier attempt (it is under review again)
+    ff status [REQ] · ff list · ff show [REQ] [SEQ]
+    ff assets [identity|pose|image] · ff assets --delete KIND ID   the library
     options: --ref IMG (identity references; refine/matte input) · --identity ID · --pose ID (generate needs both;
              pose edits a saved pose) · --image KIND:ID[:ROLE] (refine/matte from the library)
     pose requests render in the review UI's page: keep it open.
 REQ defaults to the most recent request. Images are opened in Preview unless --no-open.
-Run with:  .venv/bin/python -m vf <command>
+Run with:  .venv/bin/python -m ff <command>
 """
 from __future__ import annotations
 
@@ -146,7 +146,7 @@ def session(orc: Orchestrator, req: Request) -> None:
             elif choice == "u":
                 orc.undo(req, int(input(f"undo to accepted seq {s['accepted_chain']} > ")))
             elif choice == "q":
-                print(f"left awaiting review. resume: python -m vf session --resume {req.id}")
+                print(f"left awaiting review. resume: python -m ff session --resume {req.id}")
                 return
         except (ReviewError, ValueError) as e:
             print(f"  ! {e}")
@@ -154,7 +154,7 @@ def session(orc: Orchestrator, req: Request) -> None:
 
 def _main(argv: list[str] | None = None) -> None:
     global OPEN
-    ap = argparse.ArgumentParser(prog="vf", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(prog="ff", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--no-open", action="store_true", help="don't open images in Preview")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("new", "session"):
@@ -163,8 +163,8 @@ def _main(argv: list[str] | None = None) -> None:
         p.add_argument("prompt", nargs="?", default="")
         p.add_argument("--ref", action="append", default=[], help="image from disk: identity reference (repeatable), "
                                                                   "or the refine / matte input")
-        p.add_argument("--identity", dest="identity_asset", help="saved identity id (see `vf assets identity`)")
-        p.add_argument("--pose", dest="pose_asset", help="saved 3D pose id (see `vf assets pose`)")
+        p.add_argument("--identity", dest="identity_asset", help="saved identity id (see `ff assets identity`)")
+        p.add_argument("--pose", dest="pose_asset", help="saved 3D pose id (see `ff assets pose`)")
         p.add_argument("--image", help="library image for refine / matte: KIND:ID[:ROLE], e.g. image:<id> or "
                                        "identity:<id>:view_back")
         if name == "session":

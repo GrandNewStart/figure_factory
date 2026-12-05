@@ -3,7 +3,7 @@
 Fully local. Two engines:
 - `local`: Qwen3.5-9B on the workstation (POST /llm/chat). Replies are JSON, validated with
   pydantic; an invalid reply gets one repair attempt.
-- `rules`: deterministic fallback with no LLM (VF_AGENT=rules, or when the LLM call fails). The
+- `rules`: deterministic fallback with no LLM (FF_AGENT=rules, or when the LLM call fails). The
   user's prompt is used as-is and adjust feedback is appended to the prompt.
 
 Every call returns `(result, info)`. `info` records which engine produced the result (plus model,
@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import client, config
 
-log = logging.getLogger("vf.agent")
+log = logging.getLogger("ff.agent")
 
 
 # ---- schemas -------------------------------------------------------------------------------------

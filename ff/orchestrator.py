@@ -254,7 +254,7 @@ class Orchestrator:
                 parent = self._source_log(req, "generate", parent, {"mode": "source", "source": inp["sources"].get("image")
                                                                     or "upload"}, [img])
         except Exception as e:   # a failed source shows as a failed attempt of the step, reviewable like any other
-            logging.getLogger("vf.orchestrator").exception("sources of %s failed", req.id)
+            logging.getLogger("ff.orchestrator").exception("sources of %s failed", req.id)
             return self._failed_start(req, config.CATEGORIES[cat], parent, e)
         return self.run_step(req, config.CATEGORIES[cat], parent_seq=parent)
 
@@ -376,7 +376,7 @@ class Orchestrator:
                 if rec:
                     review["saved_as"] = {"kind": rec["kind"], "id": rec["id"]}
             except Exception as e:  # never block an accept on the library
-                logging.getLogger("vf.orchestrator").warning("could not save %s #%s as an asset: %s",
+                logging.getLogger("ff.orchestrator").warning("could not save %s #%s as an asset: %s",
                                                              entry["step"], entry["seq"], e)
         req.set_review(entry["seq"], review)
 

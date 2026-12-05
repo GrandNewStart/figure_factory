@@ -1,6 +1,6 @@
 """Smoke test for the /generate endpoint. Runs from any machine on the tailnet (stdlib only).
 
-    python3 tools/smoke_generate.py [--url http://127.0.0.1:8000]  (default: $VF_API_URL) [--out workspace/_smoke]
+    python3 tools/smoke_generate.py [--url http://127.0.0.1:8000]  (default: $FF_API_URL) [--out workspace/_smoke]
 """
 import argparse
 import os
@@ -20,7 +20,7 @@ def call(url, path, payload=None, timeout=600):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", default=os.environ.get("VF_API_URL", "http://127.0.0.1:8000"))
+    ap.add_argument("--url", default=os.environ.get("FF_API_URL", "http://127.0.0.1:8000"))
     ap.add_argument("--out", default="workspace/_smoke")
     a = ap.parse_args()
     out = Path(a.out)

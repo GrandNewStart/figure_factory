@@ -2,7 +2,7 @@
 
 Stateless chat endpoint: the Mac-side agent sends the full conversation (system + user turns,
 optionally with base64 images) and gets the reply text back. Prompts and JSON validation live on
-the Mac (vf/agent.py); the workstation only runs the model.
+the Mac (ff/agent.py); the workstation only runs the model.
 
 FP8 weights (torchao, quantized while loading straight to the GPU) keep VRAM at ~10GB, so the
 ModelManager evicts the Qwen-Image engine (7.3GB) first; the next /generate reloads it.
@@ -19,7 +19,7 @@ from PIL import Image
 from common import config
 from common.model_manager import ModelSpec
 
-log = logging.getLogger("vf.llm")
+log = logging.getLogger("ff.llm")
 NAME = "qwen35-9b"
 
 

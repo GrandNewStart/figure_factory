@@ -1,4 +1,4 @@
-// figure_factory review console. No build step; talks to vf/web/server.py.
+// figure_factory review console. No build step; talks to ff/web/server.py.
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const api = async (path, opts = {}) => {
@@ -657,7 +657,7 @@ async function openSceneEditorFor() {
 }
 
 // ---------- 3D scene render jobs ----------
-// The scene step renders in this page (vf/scene_jobs.py): poll for jobs, render with a hidden editor, post back.
+// The scene step renders in this page (ff/scene_jobs.py): poll for jobs, render with a hidden editor, post back.
 let sceneJobBusy = false;
 async function pollSceneJobs() {
   if (sceneJobBusy) return;
@@ -699,10 +699,10 @@ async function fillModels() {
       sel.value = m.default;
     } catch { return; }
   }
-  const last = localStorage.getItem("vf.imageModel");
+  const last = localStorage.getItem("ff.imageModel");
   if (last && [...sel.options].some((o) => o.value === last)) sel.value = last;
 }
-$("#newModel").onchange = (e) => localStorage.setItem("vf.imageModel", e.target.value);
+$("#newModel").onchange = (e) => localStorage.setItem("ff.imageModel", e.target.value);
 $("#newBtn").onclick = async () => { setCategory(state.filter || F("category").value || "identity"); $("#newModal").classList.remove("hidden"); await fillModels(); };
 $("#newCancel").onclick = () => $("#newModal").classList.add("hidden");
 $("#newForm").onsubmit = async (ev) => {

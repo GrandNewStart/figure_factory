@@ -49,7 +49,7 @@ export function openPlayground({ onClose } = {}) {
     flux2: "FLUX.2 klein: references as 'image 1, image 2…'; with a pose skeleton the pose LoRA is used (the skeleton is image 1, so name your reference 'image 2'). No transparent output.",
   };
   const showHint = () => { $("[data-model-hint]").textContent = HINT[$("[data-model]").value] || ""; };
-  $("[data-model]").onchange = () => { localStorage.setItem("vf.pgModel", $("[data-model]").value); showHint(); };
+  $("[data-model]").onchange = () => { localStorage.setItem("ff.pgModel", $("[data-model]").value); showHint(); };
   $("[data-size]").onchange = () => root.querySelectorAll(".pg-custom").forEach((e) => e.classList.toggle("hidden", $("[data-size]").value !== "custom"));
 
   function drawInputs() {
@@ -120,7 +120,7 @@ export function openPlayground({ onClose } = {}) {
       if (!Object.keys(models).length) {
         models = j.models;
         $("[data-model]").innerHTML = Object.entries(models).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
-        const last = localStorage.getItem("vf.pgModel");
+        const last = localStorage.getItem("ff.pgModel");
         $("[data-model]").value = last && models[last] ? last : j.default;
         showHint();
         $("[data-root]").textContent = `saved in ${j.root}`;

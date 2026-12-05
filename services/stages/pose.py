@@ -22,7 +22,7 @@ from PIL import Image
 from common import config
 from common.model_manager import ModelSpec
 
-log = logging.getLogger("vf.pose")
+log = logging.getLogger("ff.pose")
 NAME = "dwpose"
 KP_THRESHOLD = 0.3
 

@@ -2,18 +2,18 @@
 
 | Task                            | Command                                                                                                               |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Connect                         | `ssh vf-ws` · second workstation: `ssh <user>@<vf-ws2-ip>` (WSL; §7.6)                                              |
-| Service status / restart        | `ssh vf-ws 'systemctl --user status vf-api'` · `… restart vf-api`                                                     |
-| Service log                     | `ssh vf-ws 'tail -f ~/Desktop/vision_factory_services/logs/api.log'`                                                  |
-| Health                          | `.venv/bin/python -m vf health` or `curl http://<vf-ws-ip>:8000/health`                                           |
-| Free GPU/RAM                    | `curl -X POST -H 'Content-Type: application/json' -d '{}' http://<vf-ws-ip>:8000/admin/unload`                    |
+| Connect                         | `ssh ff-ws` · second workstation: `ssh <user>@<ff-ws2-ip>` (WSL; §7.6)                                              |
+| Service status / restart        | `ssh ff-ws 'systemctl --user status ff-api'` · `… restart ff-api`                                                     |
+| Service log                     | `ssh ff-ws 'tail -f ~/Desktop/vision_factory_services/logs/api.log'`                                                  |
+| Health                          | `.venv/bin/python -m ff health` or `curl http://<ff-ws-ip>:8000/health`                                           |
+| Free GPU/RAM                    | `curl -X POST -H 'Content-Type: application/json' -d '{}' http://<ff-ws-ip>:8000/admin/unload`                    |
 | Start at boot (optional)        | on the workstation: `sudo loginctl enable-linger $USER` (otherwise the service starts at login)                      |
 | Re-download / add models        | edit and run `~/Desktop/vision_factory_services/download_models.sh` (resumable; use one `--include` flag per pattern) |
 | Smoke tests (Mac)               | `python3 tools/smoke_generate.py` · `python3 tools/smoke_vram.py` (write to `workspace/_smoke`)                       |
-| Review UI                       | http://<vf-ws-ip>:8765 · `ssh vf-ws 'systemctl --user status vf-web'` · log `~/Desktop/vision_factory/logs/web.log` |
-| Deploy                          | on the Mac (the git repo): `tools/deploy_ws.sh` — rsyncs the console (vf/, docs, tools) and the GPU service (services/, common/, tools/, deploy/) to vf-ws, never workspace/, playground/ or models/; commits each copy there; restarts vf-web only if its Python changed AND no request is running; `--restart-gpu` also restarts vf-api when it is idle. Targets come from the git-ignored `.deploy.env` (`VF_DEPLOY_HOST`, `VF_CONSOLE_URL`, `VF_API_URL`) |
-| Console start at boot           | on vf-ws, once: `sudo loginctl enable-linger $USER` (without it vf-web and vf-api only run while someone is logged in) |
-| Test without touching real data | on vf-ws: `VF_WORKSPACE=/some/other/dir .venv/bin/python -m vf.web --host <vf-ws-ip> --port 8766`                |
+| Review UI                       | http://<ff-ws-ip>:8765 · `ssh ff-ws 'systemctl --user status ff-web'` · log `~/Desktop/vision_factory/logs/web.log` |
+| Deploy                          | on the Mac (the git repo): `tools/deploy_ws.sh` — rsyncs the console (ff/, docs, tools) and the GPU service (services/, common/, tools/, deploy/) to ff-ws, never workspace/, playground/ or models/; commits each copy there; restarts ff-web only if its Python changed AND no request is running; `--restart-gpu` also restarts ff-api when it is idle. Targets come from the git-ignored `.deploy.env` (`FF_DEPLOY_HOST`, `FF_CONSOLE_URL`, `FF_API_URL`) |
+| Console start at boot           | on ff-ws, once: `sudo loginctl enable-linger $USER` (without it ff-web and ff-api only run while someone is logged in) |
+| Test without touching real data | on ff-ws: `FF_WORKSPACE=/some/other/dir .venv/bin/python -m ff.web --host <ff-ws-ip> --port 8766`                |
 
 **Safety rules learned in operation**
 

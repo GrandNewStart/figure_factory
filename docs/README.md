@@ -20,7 +20,7 @@ Each section is its own file; references such as §3.4 point to section 3.4, whi
 - [5. Workspace and logs](05-workspace-and-logs.md)
 - [6. Models](06-models.md)
 - [7. Workstation service (GPU)](07-gpu-service.md) (7.6: any number of GPU services)
-- [8. Console application (runs on vf-ws)](08-console.md)
+- [8. Console application (runs on ff-ws)](08-console.md)
 - [9. Operations](09-operations.md)
 - [10. Performance reference](10-performance.md)
 - [11. Design decisions and experiment record](11-design-decisions.md)

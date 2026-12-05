@@ -36,7 +36,7 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     handlers=[logging.StreamHandler(), logging.FileHandler(config.LOGS_DIR / "api.log")],
 )
-log = logging.getLogger("vf.api")
+log = logging.getLogger("ff.api")
 
 STARTED = time.time()
 mm = ModelManager(config.VRAM_BUDGET_GB, config.RAM_FLOOR_GB)
@@ -119,7 +119,7 @@ def health():
         "busy": mm.current_job,
         "queue_depth": mm.queue_depth,
         "loaded": [m["name"] for m in mm.status() if m["loaded"]],
-        # what this host offers, so a console with many GPU services can route each call (vf/client.py)
+        # what this host offers, so a console with many GPU services can route each call (ff/client.py)
         "models": sorted(mm.specs),
         "avoid": list(config.AVOID),
         **gpu.snapshot(),

@@ -41,7 +41,7 @@ Details, measurements and the experiments behind each choice are in [docs/](docs
 
 ```mermaid
 flowchart LR
-  B["Browser / phone<br/>review console UI"] -->|HTTP| C["Console + orchestrator<br/>vf/ (FastAPI)<br/>workspace/ · playground/"]
+  B["Browser / phone<br/>review console UI"] -->|HTTP| C["Console + orchestrator<br/>ff/ (FastAPI)<br/>workspace/ · playground/"]
   C -->|REST, base64 images| G1["GPU service<br/>services/ (FastAPI)<br/>model manager"]
   C -.->|any number of hosts| G2["more GPU services<br/>(one per 16 GB GPU)"]
   G1 --- M["Qwen-Image-2.1 · ControlNet-Union · FLUX.2 klein<br/>DWPose · BiRefNet · Qwen3.5-9B"]
@@ -49,8 +49,8 @@ flowchart LR
 
 - **GPU service** (`services/`, `common/`): stateless FastAPI app that runs the models (`/generate`, `/refine`,
   `/inpaint`, `/matte`, `/pose/extract`, `/llm/chat`, `/identity/analyze`, …). Run as many as you have GPUs.
-- **Console** (`vf/`): the orchestrator (steps, review state machine, agent prompts), the web console and a CLI. It
-  owns all data (`workspace/`) and picks the least busy GPU service for each step. The Python package is `vf`.
+- **Console** (`ff/`): the orchestrator (steps, review state machine, agent prompts), the web console and a CLI. It
+  owns all data (`workspace/`) and picks the least busy GPU service for each step. The Python package is `ff`.
 
 ## Requirements
 
@@ -99,7 +99,7 @@ Start it:
 
 ```bash
 .venv/bin/python -m services.api                       # listens on 127.0.0.1:8000
-VF_HOST=0.0.0.0 .venv/bin/python -m services.api       # reachable from other machines (no authentication:
+FF_HOST=0.0.0.0 .venv/bin/python -m services.api       # reachable from other machines (no authentication:
                                                        # use a private network or a VPN such as Tailscale)
 curl http://127.0.0.1:8000/health
 ```
@@ -115,23 +115,23 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 Start it and open the printed address:
 
 ```bash
-.venv/bin/python -m vf.web                                              # GPU service on this machine
-VF_API_URLS="gpu=http://10.0.0.2:8000" .venv/bin/python -m vf.web --host 0.0.0.0   # GPU service elsewhere
+.venv/bin/python -m ff.web                                              # GPU service on this machine
+FF_API_URLS="gpu=http://10.0.0.2:8000" .venv/bin/python -m ff.web --host 0.0.0.0   # GPU service elsewhere
 ```
 
 Then: **New request → Identity** (describe a character), review it, then **Pose** and **Generate**. The library
 keeps accepted identities, poses and images. On a phone, use "Add to Home Screen" to open it like an app.
 
-The same requests can be driven from the terminal: `.venv/bin/python -m vf --help` (`new`, `session`, `accept`,
+The same requests can be driven from the terminal: `.venv/bin/python -m ff --help` (`new`, `session`, `accept`,
 `adjust "…"`, `redo`, `undo`, `status`, `list`, `assets`, `health`).
 
 ### 4. Run as services (optional)
 
 ```bash
 mkdir -p ~/.config/systemd/user
-cp deploy/vf-api.service deploy/vf-web.service ~/.config/systemd/user/
+cp deploy/ff-api.service deploy/ff-web.service ~/.config/systemd/user/
 cp deploy/figure_factory.env.example ~/.config/figure_factory.env      # edit addresses here
-systemctl --user daemon-reload && systemctl --user enable --now vf-api vf-web
+systemctl --user daemon-reload && systemctl --user enable --now ff-api ff-web
 sudo loginctl enable-linger $USER     # keep them running without a login session, and start them at boot
 ```
 
@@ -143,35 +143,35 @@ then offers **Recover** on that request).
 Run the GPU service on as many machines (or GPUs) as you have and list them all for the console:
 
 ```bash
-VF_API_URLS="ws1=http://10.0.0.2:8000,ws2=http://10.0.0.3:8000,ws3=http://10.0.0.4:8000"
+FF_API_URLS="ws1=http://10.0.0.2:8000,ws2=http://10.0.0.3:8000,ws3=http://10.0.0.4:8000"
 ```
 
 Each step goes to the least busy service. The services don't need identical setups: a call that needs FLUX.2 goes
-only to services that have it downloaded, and a weaker machine can set `VF_AVOID=control,refine` so those heavy jobs
+only to services that have it downloaded, and a weaker machine can set `FF_AVOID=control,refine` so those heavy jobs
 go elsewhere when another service is free. Details: [docs §7.6](docs/07-gpu-service.md).
 
 ## Configuration
 
 | Variable | Used by | Default | Meaning |
 |---|---|---|---|
-| `VF_HOST`, `VF_PORT` | GPU service | `127.0.0.1`, `8000` | listen address |
-| `VF_VRAM_BUDGET_GB` | GPU service | `14.5` | VRAM the model manager plans against |
-| `VF_RAM_FLOOR_GB` | GPU service | `3.0` | system RAM that must stay free after any model load |
-| `VF_TE_PIN` | GPU service | `1` | `0` on WSL (it caps pinned memory): pin the text encoder layer by layer |
-| `VF_AVOID` | GPU service | — | call kinds this host should get only when no other is free: `control`, `refine`, `flux2` |
-| `VF_WEB_HOST`, `VF_WEB_PORT` | console | `127.0.0.1`, `8765` | listen address |
-| `VF_API_URLS` | console | — | GPU services, `label=url,label=url,…` (any number) |
-| `VF_HOST_AVOID` | console | — | the same as `VF_AVOID`, set from the console: `label=control+refine,…` |
-| `VF_WORKERS` | console | 2 × hosts (≥ 4) | actions the console runs at once |
-| `VF_API_URL` | console, tools | `http://127.0.0.1:8000` | a single GPU service |
-| `VF_WORKSPACE` | console | `./workspace` | requests and the library (use another folder for tests) |
-| `VF_PLAYGROUND` | console | `./playground` | playground runs |
+| `FF_HOST`, `FF_PORT` | GPU service | `127.0.0.1`, `8000` | listen address |
+| `FF_VRAM_BUDGET_GB` | GPU service | `14.5` | VRAM the model manager plans against |
+| `FF_RAM_FLOOR_GB` | GPU service | `3.0` | system RAM that must stay free after any model load |
+| `FF_TE_PIN` | GPU service | `1` | `0` on WSL (it caps pinned memory): pin the text encoder layer by layer |
+| `FF_AVOID` | GPU service | — | call kinds this host should get only when no other is free: `control`, `refine`, `flux2` |
+| `FF_WEB_HOST`, `FF_WEB_PORT` | console | `127.0.0.1`, `8765` | listen address |
+| `FF_API_URLS` | console | — | GPU services, `label=url,label=url,…` (any number) |
+| `FF_HOST_AVOID` | console | — | the same as `FF_AVOID`, set from the console: `label=control+refine,…` |
+| `FF_WORKERS` | console | 2 × hosts (≥ 4) | actions the console runs at once |
+| `FF_API_URL` | console, tools | `http://127.0.0.1:8000` | a single GPU service |
+| `FF_WORKSPACE` | console | `./workspace` | requests and the library (use another folder for tests) |
+| `FF_PLAYGROUND` | console | `./playground` | playground runs |
 
 ## Project structure
 
 ```
-vf/                 console: orchestrator (steps.py, orchestrator.py), agent prompts (agent.py), REST client,
-                    playground, CLI; vf/web/ the FastAPI console and its static UI (no build step; three.js vendored)
+ff/                 console: orchestrator (steps.py, orchestrator.py), agent prompts (agent.py), REST client,
+                    playground, CLI; ff/web/ the FastAPI console and its static UI (no build step; three.js vendored)
 services/           GPU service: api.py and stages/ (generate, controlnet, flux2, pose, refine, inpaint, matte, llm, …)
 common/             GPU service: configuration and the VRAM/RAM-aware model manager
 tools/              SMPL-X asset builder, smoke tests, probes, deploy script

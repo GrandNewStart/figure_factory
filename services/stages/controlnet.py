@@ -32,7 +32,7 @@ from PIL import Image
 from common import config
 from common.model_manager import ModelSpec
 
-log = logging.getLogger("vf.control")
+log = logging.getLogger("ff.control")
 NAME = "qwen21-control"
 CONTROL_LAYERS = list(range(0, 32, 2))
 CKPT = "alibaba-pai__Qwen-Image-2.1-Fun-Controlnet-Union/Qwen-Image-2.1-Fun-Controlnet-Union.safetensors"

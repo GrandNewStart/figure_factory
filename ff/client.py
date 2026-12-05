@@ -96,7 +96,7 @@ def _url() -> str:
 
 def _call_kind(path: str, payload: dict | None) -> str | None:
     p = payload or {}
-    if p.get("model") == "flux2":   # FLUX.2 klein: only installed on vf-ws
+    if p.get("model") == "flux2":   # FLUX.2 klein: only installed on ff-ws
         return "flux2"
     if path == "/generate" and (p.get("control_image") or p.get("extra_controls")):
         return "control"
@@ -123,7 +123,7 @@ def _models_of(label: str, h: dict) -> set | None:
 
 def _fit(label: str, kind: str | None) -> int | None:
     """How well a host suits a call: None = can't (unreachable, or the model isn't installed); 1 = would rather not
-    (it declared the kind in VF_AVOID, or the console's VF_HOST_AVOID says so); 2 = fine."""
+    (it declared the kind in FF_AVOID, or the console's FF_HOST_AVOID says so); 2 = fine."""
     h = _health_of(label)
     if h is None:
         return None

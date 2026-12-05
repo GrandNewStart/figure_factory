@@ -1,6 +1,6 @@
 """Review UI backend (Mac). Wraps the orchestrator; the browser polls for progress.
 
-    .venv/bin/python -m vf.web [--port 8765] [--host 127.0.0.1]
+    .venv/bin/python -m ff.web [--port 8765] [--host 127.0.0.1]
 
 Steps can take minutes (GPU work on the workstation), so every action that runs a step is executed
 in a background thread. One action per request at a time; the workstation serializes GPU work anyway.
@@ -32,7 +32,7 @@ from ..orchestrator import Orchestrator, ReviewError
 from ..steps import STEPS
 from ..workspace import Request
 
-log = logging.getLogger("vf.web")
+log = logging.getLogger("ff.web")
 STATIC = Path(__file__).parent / "static"
 
 app = FastAPI(title="figure_factory review console")
@@ -41,8 +41,8 @@ try:   # playground runs left queued/running by a stop can't be running now
     playground.mark_interrupted()
 except OSError:
     pass
-# background actions: enough threads to keep every GPU service busy (VF_WORKERS overrides)
-pool = ThreadPoolExecutor(max_workers=int(os.environ.get("VF_WORKERS") or max(4, 2 * len(config.API_HOSTS))))
+# background actions: enough threads to keep every GPU service busy (FF_WORKERS overrides)
+pool = ThreadPoolExecutor(max_workers=int(os.environ.get("FF_WORKERS") or max(4, 2 * len(config.API_HOSTS))))
 _jobs: dict[str, dict] = {}          # request_id -> {"action", "state": running|error|done, "error"}
 _jobs_lock = threading.Lock()
 
@@ -162,7 +162,7 @@ async def create_request(category: str = Form(...), prompt: str = Form(""), iden
                          image_role: str = Form("image"), image_model: str = Form(""),
                          images: list[UploadFile] = File(default=[])):
     """A new request of one category (identity / pose / generate / refine / matte); see Orchestrator.create_category."""
-    tmp = Path(tempfile.mkdtemp(prefix="vf_upload_"))
+    tmp = Path(tempfile.mkdtemp(prefix="ff_upload_"))
     try:
         def save(u: UploadFile) -> Path:
             p = tmp / Path(u.filename or "upload.png").name

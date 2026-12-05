@@ -6,7 +6,7 @@ Checks, through the REST API:
   3. 10 references @1536 -> refused with HTTP 413 and a suggested max ref_resolution
 Every success reports estimated vs measured peak VRAM.
 
-    python3 tools/smoke_vram.py [--url http://127.0.0.1:8000]  (default: $VF_API_URL) [--refs workspace/_smoke]
+    python3 tools/smoke_vram.py [--url http://127.0.0.1:8000]  (default: $FF_API_URL) [--refs workspace/_smoke]
 """
 import argparse
 import os
@@ -30,7 +30,7 @@ def post(url, payload, timeout=900):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", default=os.environ.get("VF_API_URL", "http://127.0.0.1:8000"))
+    ap.add_argument("--url", default=os.environ.get("FF_API_URL", "http://127.0.0.1:8000"))
     ap.add_argument("--refs", default="workspace/_smoke", help="folder with reference PNGs")
     a = ap.parse_args()
     imgs = sorted(p for p in Path(a.refs).glob("*.png") if "strip" not in p.name)

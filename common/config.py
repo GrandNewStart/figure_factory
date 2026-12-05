@@ -6,17 +6,17 @@ ROOT = Path(__file__).resolve().parents[1]
 MODELS_DIR = ROOT / "models"
 LOGS_DIR = ROOT / "logs"
 
-HOST = os.environ.get("VF_HOST", "127.0.0.1")  # bind address; set VF_HOST to the address clients use
-PORT = int(os.environ.get("VF_PORT", "8000"))
+HOST = os.environ.get("FF_HOST", "127.0.0.1")  # bind address; set FF_HOST to the address clients use
+PORT = int(os.environ.get("FF_PORT", "8000"))
 # Kinds of calls this host would rather not take, reported in /health so consoles send them to another GPU service
 # when one is available (comma-separated): control (ControlNet generation, masked area regeneration), refine, flux2.
-# E.g. a GPU that loses part of its VRAM to the OS (Windows + WSL) runs ~14 GB jobs 3-4x slower: VF_AVOID=control,refine
-AVOID = tuple(x.strip() for x in os.environ.get("VF_AVOID", "").split(",") if x.strip())
+# E.g. a GPU that loses part of its VRAM to the OS (Windows + WSL) runs ~14 GB jobs 3-4x slower: FF_AVOID=control,refine
+AVOID = tuple(x.strip() for x in os.environ.get("FF_AVOID", "").split(",") if x.strip())
 
 # VRAM budget the ModelManager plans against (RTX 5060 Ti: 15.48 GiB usable).
 # 14.5 (not 15.0): the CUDA context and allocator fragmentation take ~0.5-1GB of the 15.48GB card.
 # At 15.0, a job estimated at 14.98GB ran out of memory (2026-11-28).
-VRAM_BUDGET_GB = float(os.environ.get("VF_VRAM_BUDGET_GB", "14.5"))
+VRAM_BUDGET_GB = float(os.environ.get("FF_VRAM_BUDGET_GB", "14.5"))
 
 QWEN21 = {
     "base": MODELS_DIR / "Qwen__Qwen-Image-2.1",
@@ -32,11 +32,11 @@ QWEN21_RESIDENT_GB = 7.3
 QWEN21_TE_RAM_GB = 22.5
 QWEN21_TE_RAM_LOAD_PEAK_GB = 1.0
 # Pin the whole text encoder up front (fast transfers). WSL caps pinned host memory (~14GB on a 28GB VM),
-# so a WSL host sets VF_TE_PIN=0: each layer is pinned only while it is copied (same weights and output, slower).
-TE_PIN_MEMORY = os.environ.get("VF_TE_PIN", "1") != "0"
+# so a WSL host sets FF_TE_PIN=0: each layer is pinned only while it is copied (same weights and output, slower).
+TE_PIN_MEMORY = os.environ.get("FF_TE_PIN", "1") != "0"
 
 # System RAM that must stay available after any model load (the box froze once when it didn't).
-RAM_FLOOR_GB = float(os.environ.get("VF_RAM_FLOOR_GB", "3.0"))
+RAM_FLOOR_GB = float(os.environ.get("FF_RAM_FLOOR_GB", "3.0"))
 QWEN21_LOAD_PEAK_GB = 14.5
 QWEN21_VAE_TILE = 768
 

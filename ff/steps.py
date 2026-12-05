@@ -455,7 +455,7 @@ def identity_main(log: dict) -> dict | None:
 
 class ViewStep(Step):
     """One turnaround view (left / back / right) of the accepted identity image: identity image as reference + a
-    standing skeleton turned to the view (vf/turnaround.py). Adjust adds the reviewer's note to the prompt and keeps
+    standing skeleton turned to the view (ff/turnaround.py). Adjust adds the reviewer's note to the prompt and keeps
     the seed; "Try another seed" keeps everything else."""
 
     def __init__(self, view: str):
@@ -617,7 +617,7 @@ class SceneStep(Step):
     A fresh attempt starts from the neutral pose; the local LLM turns the plan's pose description into pose-edit
     operations. Adjust turns the reviewer's feedback into operations on the previous attempt's scene (the LLM sees
     its render). "Edit in 3D" saves a hand-edited scene as a new attempt. The browser renders every attempt
-    (vf/scene_jobs.py): the exact skeleton, depth/normal/silhouette maps, a shaded render and per-part visibility.
+    (ff/scene_jobs.py): the exact skeleton, depth/normal/silhouette maps, a shaded render and per-part visibility.
     The vision LLM then compares the render with the request (advisory only)."""
     name = "scene"
 

@@ -1352,7 +1352,7 @@ export async function openSceneEditor({ width = 896, height = 1152, scene: saved
     setPose: (fn) => { fn(body, THREE); changed(); }, frameBody, applyOps, applyPreset: (side, p) => { hands[side] = structuredClone(HAND_PRESETS[p]); applyHand(side); syncHandUI(); } };
 }
 
-/** Render job from the scene step (vf/scene_jobs.py): load a scene (or the A-pose), apply operations, export. */
+/** Render job from the scene step (ff/scene_jobs.py): load a scene (or the A-pose), apply operations, export. */
 export async function renderSceneJob({ scene = null, ops = [], width = 896, height = 1152 }) {
   const ed = await openSceneEditor({ width, height, scene, hidden: true });
   try {

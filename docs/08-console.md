@@ -1,16 +1,16 @@
-# 8. Console application (runs on vf-ws)
+# 8. Console application (runs on ff-ws)
 
 ## 8.1 Layout
 
 ```
 vision_factory/
-  vf/            config.py · client.py (REST) · workspace.py · assets.py · orchestrator.py · steps.py · scene_jobs.py
+  ff/            config.py · client.py (REST) · workspace.py · assets.py · orchestrator.py · steps.py · scene_jobs.py
                  turnaround.py · agent.py · advisory.py · cli.py
-  vf/web/        server.py (FastAPI) · static/{index.html, app.js, style.css, pose3d.js, body3d.js, scene.html, vendor/three/}
+  ff/web/        server.py (FastAPI) · static/{index.html, app.js, style.css, pose3d.js, body3d.js, scene.html, vendor/three/}
                  (vendor/three: three 0.187.0 core, Orbit/TransformControls, GLTFLoader + utils; npm tarball sha512-verified)
                  /api/body/{model,meta}: the SMPL-X assets, fetched from the workstation and cached in memory (never written to disk)
                  /api/scene/check: DWPose on a 3D-editor render vs. its exported skeleton (stores nothing)
-                 /api/scene/jobs/next, /api/scene/jobs/{id}: render jobs of the scene step (vf/scene_jobs.py)
+                 /api/scene/jobs/next, /api/scene/jobs/{id}: render jobs of the scene step (ff/scene_jobs.py)
                  /api/scene/ops: text -> pose-edit operations for the editor's text box
                  POST /api/requests: a new request: category + prompt, identity_asset, pose_asset, image_kind/id/role, images (§3.0)
                  /api/requests/{id}/scene_edit: a scene saved in the editor becomes a new scene attempt
@@ -25,11 +25,11 @@ vision_factory/
   .venv/         Python, requirements.txt (fastapi, uvicorn, pydantic, pillow, python-multipart)
 ```
 
-## 8.2 Review UI — `vf-web` service on vf-ws → http://<vf-ws-ip>:8765
+## 8.2 Review UI — `ff-web` service on ff-ws → http://<ff-ws-ip>:8765
 
-- **Where it runs:** systemd user unit `vf-web.service` on vf-ws (`~/Desktop/vision_factory`, its own `.venv`),
+- **Where it runs:** systemd user unit `ff-web.service` on ff-ws (`~/Desktop/vision_factory`, its own `.venv`),
   bound to the Tailscale IP only, so only tailnet devices reach it (no login screen). Log: `logs/web.log`.
-  It starts at boot once linger is on (§9); `vf-api` is a separate unit, so restarting one never kills the other.
+  It starts at boot once linger is on (§9); `ff-api` is a separate unit, so restarting one never kills the other.
 - **Phone (since 2026-12-02):** at ≤ 760 px the list and the request are two screens (“‹ Requests” or the back
   gesture returns; the address `#<request id>` can be bookmarked); Library and the 3D editor sit in the “⋯” menu;
   dialogs are full-screen sheets with the buttons at the bottom; images fill the width and come as ≤ 1024 px
@@ -54,7 +54,7 @@ vision_factory/
 - **Request view:** pipeline chips, the review card of the current step, the final image with background toggles and download, and a **history tree** of every attempt (green = accepted chain; click to inspect any log; "Go back to this attempt", "Branch from here"). Under the review card, "Earlier attempts of this step" shows the step's other results as thumbnails: one click goes back to one.
 - Steps run in background threads; the page polls (2 s while busy, 10 s idle) and only redraws when data changes. Feedback drafts survive redraws. One action per request at a time (HTTP 409 otherwise). UI files are served `no-cache`.
 
-## 8.3 CLI — on vf-ws: `ssh vf-ws 'cd ~/Desktop/vision_factory && .venv/bin/python -m vf …'`
+## 8.3 CLI — on ff-ws: `ssh ff-ws 'cd ~/Desktop/vision_factory && .venv/bin/python -m ff …'`
 
 `new "PROMPT" [--ref IMG …] [--pose-ref IMG] [--reuse REQ[:UUID]]` · `session …` (interactive) ·
 `session --resume [REQ]` · `accept` · `reject` · `adjust "FEEDBACK"` · `redo` · `undo --to SEQ` · `revisit SEQ` (go back to an earlier attempt) ·
@@ -131,23 +131,23 @@ exports, checks the export with DWPose (`/api/scene/check`), and saves nothing.
   Exporting takes about 0.5 s (mostly the ray casts). The skeleton image itself is drawn by `/pose/render`
   from the JSON, the same renderer used for DWPose output.
 
-## 8.5′ Playground (`vf/playground.py`, `playground.js`; owner request 2026-12-03)
+## 8.5′ Playground (`ff/playground.py`, `playground.js`; owner request 2026-12-03)
 A separate panel (top bar: **Playground**) for free generation outside the request pipeline; nothing is reviewed.
 - Model (Turbo / base / FLUX.2, §3.8), any prompt, and up to 8 input images, each a **reference** (image 1, image 2…)
   or the one **pose skeleton** (Qwen: ControlNet; FLUX.2: the pose LoRA, which needs a reference too: the skeleton is
   image 1, the first reference image 2). Size presets, custom W×H, or "match the skeleton, else image 1" (~1 MP);
   1–4 images per run (seeds seed, seed+1, …; random when empty); steps (model default when empty).
-- Runs are saved on vf-ws under `~/Desktop/vision_factory/playground/<run id>/`: `run.json` (model, prompt,
+- Runs are saved on ff-ws under `~/Desktop/vision_factory/playground/<run id>/`: `run.json` (model, prompt,
   settings, inputs with roles, outputs with seed / model / GPU seconds, status, error), `in_<n>.<ext>`, `out_<n>.png`.
-  `VF_PLAYGROUND` moves it (tests). The folder is not part of the deploys or of the workspace.
+  `FF_PLAYGROUND` moves it (tests). The folder is not part of the deploys or of the workspace.
 - History of runs, newest first: tap a result for full size; **Use these settings** refills the form (model, prompt,
   size, seed, inputs); **Use result as input** adds an output as a new input image, for iterating.
 - API: `GET /api/playground`, `GET /api/playground/{id}`, `POST /api/playground` (multipart: model, prompt, size,
   width, height, seed, steps, count, roles JSON, images), files at `/pg/{id}/{file}` and `/pg-thumb/{id}/{file}`.
 
-## 8.6 Agent (`vf/agent.py`)
+## 8.6 Agent (`ff/agent.py`)
 
 Engines: `local` (Qwen3.5-9B via `/llm/chat`; replies must be one JSON object matching a pydantic
 schema; one repair retry) and `rules` (deterministic fallback, used when the LLM fails or with
-`VF_AGENT=rules`). Thinking mode is off (`VF_AGENT_THINKING=1` enables it; ~2 min per plan, no better
+`FF_AGENT=rules`). Thinking mode is off (`FF_AGENT_THINKING=1` enables it; ~2 min per plan, no better
 in tests).

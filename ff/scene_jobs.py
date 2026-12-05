@@ -1,7 +1,7 @@
 """Render jobs for the 3D scene step.
 
 The body, the pose-edit operations and every exported map are implemented once, in the browser editor
-(vf/web/static/body3d.js). The scene step therefore asks the review UI's open page to render: it queues a
+(ff/web/static/body3d.js). The scene step therefore asks the review UI's open page to render: it queues a
 job and waits; the page polls GET /api/scene/jobs/next, renders the job with a hidden editor and posts the
 result back. If no page claims the job (the UI is not open, or the step runs from the CLI), the attempt
 fails with a hint instead of hanging.

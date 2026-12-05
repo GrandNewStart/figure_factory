@@ -23,7 +23,7 @@ from typing import Any, Callable
 import psutil
 import torch
 
-log = logging.getLogger("vf.models")
+log = logging.getLogger("ff.models")
 GB = 1024**3
 
 

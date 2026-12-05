@@ -121,7 +121,7 @@ glasses stacked on top, kept the same face; one edit takes roughly 1–2 minutes
 
   Anything that can't be applied is listed as a note on the review card.
 
-- **Rendering:** the review page renders the scene (§8.5) through `vf/scene_jobs.py`. The step queues a render
+- **Rendering:** the review page renders the scene (§8.5) through `ff/scene_jobs.py`. The step queues a render
   job and waits, and the open review page picks it up (polling every 1.5 s), renders it with a hidden editor
   and posts the export back. If no page claims the job within 90 s (no page open, or the CLI), the attempt
   fails with a hint; press Redo with the page open. Logs stay complete: each attempt stores its inputs (base
@@ -198,7 +198,7 @@ glasses stacked on top, kept the same face; one edit takes roughly 1–2 minutes
     generate prompts contained "mannequin", several "nude", which pulls the image toward a bare figure. Removing only
     the view words also left fragments like "viewed from a". Redo reused the stored text, so every retry carried it;
     one request stayed at pose match ~0.6 for 23 attempts.
-    - `_clean_pose_text` (`vf/steps.py`): mannequin / figure / body becomes "the person"; nude, bare, bald and similar
+    - `_clean_pose_text` (`ff/steps.py`): mannequin / figure / body becomes "the person"; nude, bare, bald and similar
       words are removed; any clause about the view, camera, scene or background is dropped whole.
     - It also cleans a description stored by an older attempt and swaps it in the reused prompt.
     - The LLM's instruction now asks for a phrase that starts with "the person", with an example.
@@ -281,7 +281,7 @@ outside the painted area, beyond a thin blend ring, are the original's, bit for 
 ### Turnaround views (front, left, back, right)
 Identity requests make the views as separate reviewed steps, one at a time (§3.0); the identity image is the front.
 In the older pipeline, every identity attempt also shows the character **standing still from four sides**
-(`vf/turnaround.py`, added 2026-12-01). They are artifacts with role `identity_view` and `view` (`front` / `left` / `back` / `right`); they are
+(`ff/turnaround.py`, added 2026-12-01). They are artifacts with role `identity_view` and `view` (`front` / `left` / `back` / `right`); they are
 kept apart from `identity_ref`, so the generate step still uses only the identity image.
 
 - **How:** one generation per view: the identity image as reference, a standing skeleton seen from that side
@@ -299,7 +299,7 @@ kept apart from `identity_ref`, so the generate step still uses only the identit
   keeps the identity image.
 - **Saved with the identity** (§5.4) as `{id}.view_front.png` … `{id}.view_right.png`.
 - **Cost:** about 40 s per view on the 5060 Ti (~3 min per attempt, more with retries), plus ~10 s for the
-  description. `IDENTITY_VIEWS = False` in `vf/config.py` turns them off.
+  description. `IDENTITY_VIEWS = False` in `ff/config.py` turns them off.
 - Comparison of methods: §11.9.
 
 ## 3.8 Image model choice (every generation)
@@ -309,7 +309,7 @@ Owner requests 2026-12-02 (Generate) and 2026-12-03 (every step and sub-step).
 |---|---|---|
 | `turbo` | Qwen-Image-2.1 Turbo, 8 steps (default) | Everything, including RGBA and masked area regeneration |
 | `base` | Qwen-Image-2.1, 40 steps | About 4× slower |
-| `flux2` | FLUX.2 klein 9B, 4 steps (experimental, §11.10) | Text-to-image and reference edits; with a skeleton the RefControl pose LoRA is switched on ("apply pose from image 1 with reference from image 2"). vf-ws only |
+| `flux2` | FLUX.2 klein 9B, 4 steps (experimental, §11.10) | Text-to-image and reference edits; with a skeleton the RefControl pose LoRA is switched on ("apply pose from image 1 with reference from image 2"). ff-ws only |
 
 Where it is chosen:
 - **New request:** "Image model" for every image the request generates (stored as `summary.image_model`; old

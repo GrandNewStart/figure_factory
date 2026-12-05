@@ -1,6 +1,6 @@
 # 5. Workspace and logs
 
-The workspace lives **only on the Mac**: `vision_factory/workspace/` (override with `VF_WORKSPACE`).
+The workspace lives **only on the Mac**: `vision_factory/workspace/` (override with `FF_WORKSPACE`).
 
 ```
 workspace/
@@ -66,7 +66,7 @@ reuse) carry `request_id` and are linked, not copied.
 The accepted chain is derived by following `parent_seq` links and keeping logs whose review is
 `accept`. This is also how agent tools can rebuild the context of a request.
 
-## 5.4 Global assets: identities, poses and images (`vf/assets.py`)
+## 5.4 Global assets: identities, poses and images (`ff/assets.py`)
 - **Images** (`images/{id}.png` + `.json`, added 2026-12-01): accepted Generate, Refine and Matte results. The record
   keeps `step`, `prompt`, `rgba` (matte) and `sources` (identity / pose / image ids), so refining a generated
   image finds its identity for face restoration.
@@ -82,6 +82,6 @@ The accepted chain is derived by following `parent_seq` links and keeping logs w
   pose, framing and style. The review decision is `replace`; the new attempt has `derivation: asset`.
 - **Library** (header button): browse both kinds, open the source request, and delete (click twice). Deleting removes
   the asset's files only; requests that used it keep their copies, so their history stays complete.
-- CLI: `vf assets [identity|pose]`, `vf assets --delete KIND ID`, `vf new … --identity ID --pose ID`.
+- CLI: `ff assets [identity|pose]`, `ff assets --delete KIND ID`, `ff new … --identity ID --pose ID`.
 - Requests made before the store existed were imported once on 2026-11-30 (`Assets().backfill()`): 17 identities and
   20 poses. Older logs may still link an identity from another request (`mode: reuse`); that keeps working.

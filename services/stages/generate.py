@@ -31,7 +31,7 @@ from common import config
 from common.imageio import alpha_stats, clean_alpha
 from common.model_manager import ModelSpec
 
-log = logging.getLogger("vf.generate")
+log = logging.getLogger("ff.generate")
 
 RGBA_PREFIX = "This is an RGBA image with transparency. "
 RGBA_SUFFIX = " The image has alpha channel and the background is transparent."
@@ -49,11 +49,11 @@ def _install_kv_tracking() -> None:
     import diffusers.pipelines.qwenimage21.pipeline_qwenimage21 as pmod
     from diffusers.models.transformers.transformer_qwenimage21 import QwenImage21KVCache
 
-    if getattr(pmod.QwenImage21KVCache, "_vf_tracking", False):
+    if getattr(pmod.QwenImage21KVCache, "_ff_tracking", False):
         return
 
     class TrackingKVCache(QwenImage21KVCache):
-        _vf_tracking = True
+        _ff_tracking = True
 
         def __init__(self, num_layers: int):
             super().__init__(num_layers)

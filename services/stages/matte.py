@@ -18,7 +18,7 @@ from common import config
 from common.imageio import alpha_stats
 from common.model_manager import ModelSpec
 
-log = logging.getLogger("vf.matte")
+log = logging.getLogger("ff.matte")
 NAME = "birefnet-hr-matting"
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
 STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)

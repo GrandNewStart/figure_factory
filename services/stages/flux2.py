@@ -28,7 +28,7 @@ import torch.nn.functional as F
 from common import config
 from common.model_manager import ModelSpec
 
-log = logging.getLogger("vf.flux2")
+log = logging.getLogger("ff.flux2")
 PATH = config.MODELS_DIR / "black-forest-labs__FLUX.2-klein-9B"
 LORA_DIR = config.MODELS_DIR / "thedeoxen__refcontrol-FLUX.2-klein-9B-reference-pose-lora"
 TE_NAME, DIT_NAME = "flux2-te", "flux2-dit"

@@ -3,25 +3,25 @@ import os
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-WORKSPACE = Path(os.environ.get("VF_WORKSPACE", REPO / "workspace"))
+WORKSPACE = Path(os.environ.get("FF_WORKSPACE", REPO / "workspace"))
 REQUESTS = WORKSPACE / "requests"   # one folder per request; identities/ and poses/ sit next to it
 
-# GPU service hosts (label -> URL). Each step runs on one of them (vf/client.py `session`): the one with the fewest
-# jobs; they hold the same services and models. VF_API_URLS="label=url,label=url" (e.g.
-# "vf-ws=http://10.0.0.2:8000,vf-ws2=http://10.0.0.3:8000"); VF_API_URL alone = one host; default: this machine.
-API_URL = os.environ.get("VF_API_URL", "http://127.0.0.1:8000")
-API_HOSTS = dict(x.strip().split("=", 1) for x in os.environ["VF_API_URLS"].split(",") if x.strip()) \
-    if os.environ.get("VF_API_URLS") else {"local": API_URL}
+# GPU service hosts (label -> URL). Each step runs on one of them (ff/client.py `session`): the one with the fewest
+# jobs; they hold the same services and models. FF_API_URLS="label=url,label=url" (e.g.
+# "ff-ws=http://10.0.0.2:8000,ff-ws2=http://10.0.0.3:8000"); FF_API_URL alone = one host; default: this machine.
+API_URL = os.environ.get("FF_API_URL", "http://127.0.0.1:8000")
+API_HOSTS = dict(x.strip().split("=", 1) for x in os.environ["FF_API_URLS"].split(",") if x.strip()) \
+    if os.environ.get("FF_API_URLS") else {"local": API_URL}
 # Any number of GPU services can be listed. Each call goes to the step's host unless that host can't or shouldn't
-# take it (vf/client.py `_base_for`): a host without FLUX.2 installed never gets a FLUX.2 call (from its /health
-# "models"), and a host that declares VF_AVOID (e.g. control,refine on a GPU that loses VRAM to Windows + WSL: such
+# take it (ff/client.py `_base_for`): a host without FLUX.2 installed never gets a FLUX.2 call (from its /health
+# "models"), and a host that declares FF_AVOID (e.g. control,refine on a GPU that loses VRAM to Windows + WSL: such
 # jobs ran 3-4x slower there, 2026-12-02) gets those calls only when no other host is reachable.
-# VF_HOST_AVOID adds avoid lists from the console side, for services too old to report one:
+# FF_HOST_AVOID adds avoid lists from the console side, for services too old to report one:
 # "label=control+refine,label2=flux2".
 HOST_AVOID = {k.strip(): tuple(x for x in v.split("+") if x) for k, v in
-              (e.split("=", 1) for e in os.environ.get("VF_HOST_AVOID", "").split(",") if "=" in e)}
+              (e.split("=", 1) for e in os.environ.get("FF_HOST_AVOID", "").split(",") if "=" in e)}
 API_TIMEOUT_S = 900
-LLM_TIMEOUT_S = 300           # LLM replies take < 2 min; a lost reply is retried once (vf.client.llm_chat)
+LLM_TIMEOUT_S = 300           # LLM replies take < 2 min; a lost reply is retried once (ff.client.llm_chat)
 
 # Order of reviewed steps for a 2D-skeleton request (the default).
 PIPELINE = ["plan", "identity", "pose", "generate", "refine", "matte"]
@@ -101,7 +101,7 @@ DEPTH_SCALE = 0.5
 DEPTH_BLUR_PX = 24
 
 # Agent: a local LLM on the workstation (Qwen3.5-9B via /llm/chat). Everything stays local.
-# VF_AGENT=rules switches to the deterministic fallback (no LLM).
-AGENT_DISABLED = os.environ.get("VF_AGENT", "").lower() in ("off", "0", "false", "rules")
-AGENT_THINKING = os.environ.get("VF_AGENT_THINKING", "0").lower() in ("1", "true", "on")
+# FF_AGENT=rules switches to the deterministic fallback (no LLM).
+AGENT_DISABLED = os.environ.get("FF_AGENT", "").lower() in ("off", "0", "false", "rules")
+AGENT_THINKING = os.environ.get("FF_AGENT_THINKING", "0").lower() in ("1", "true", "on")
 AGENT_MAX_TOKENS = 6144

@@ -1,4 +1,4 @@
-# Mac-side orchestrator + review UI (python -m vf / python -m vf.web). Python 3.12+.
+# Mac-side orchestrator + review UI (python -m ff / python -m ff.web). Python 3.12+.
 fastapi==0.165.0
 pillow==13.0.0
 pydantic==2.14.4

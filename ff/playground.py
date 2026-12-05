@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import client, config
 
-ROOT = Path(os.environ.get("VF_PLAYGROUND", config.REPO / "playground"))
+ROOT = Path(os.environ.get("FF_PLAYGROUND", config.REPO / "playground"))
 ROLES = ("reference", "pose")
 MAX_INPUTS = 8
 MAX_COUNT = 4

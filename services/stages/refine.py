@@ -21,7 +21,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 from services.stages.pose import KP_THRESHOLD
 
-log = logging.getLogger("vf.refine")
+log = logging.getLogger("ff.refine")
 
 PROMPTS = {
     "face": ("Restore image 1, a close-up of a face: render the eyes, eyebrows, nose, mouth and skin with clean, "
