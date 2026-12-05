@@ -33,7 +33,7 @@ def pipeline_for(pose_source: str | None) -> list[str]:
     return list(PIPELINE_3D if pose_source == "3d" else PIPELINE)
 
 
-# Request categories (owner requirement 2026-12-01, Appendix A): every request is ONE reviewed step. Sources come
+# Request categories (owner requirement 2026-12-01; docs §3.0): every request is ONE reviewed step. Sources come
 # from the libraries (identities/, poses/, images/) or the user's disk and are recorded as system-accepted logs.
 CATEGORIES = {"identity": "identity", "pose": "scene", "generate": "generate", "refine": "refine", "matte": "matte"}
 # An identity request reviews its turnaround one image at a time (owner request 2026-12-01): first the character

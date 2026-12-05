@@ -113,7 +113,7 @@ class Orchestrator:
         req.update_summary(accepted_chain=[1])
         return req
 
-    # ---- request categories (Appendix A, 2026-12-01): one reviewed step per request ---------------------------
+    # ---- request categories (2026-12-01, docs §3.0): one reviewed step per request ---------------------------------
     def create_category(self, category: str, prompt: str = "", files: list = (), identity_asset: str | None = None,
                         pose_asset: str | None = None, image_source: dict | None = None,
                         image_model: str | None = None) -> Request:
