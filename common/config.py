@@ -8,6 +8,10 @@ LOGS_DIR = ROOT / "logs"
 
 HOST = os.environ.get("VF_HOST", "127.0.0.1")  # bind address; set VF_HOST to the address clients use
 PORT = int(os.environ.get("VF_PORT", "8000"))
+# Kinds of calls this host would rather not take, reported in /health so consoles send them to another GPU service
+# when one is available (comma-separated): control (ControlNet generation, masked area regeneration), refine, flux2.
+# E.g. a GPU that loses part of its VRAM to the OS (Windows + WSL) runs ~14 GB jobs 3-4x slower: VF_AVOID=control,refine
+AVOID = tuple(x.strip() for x in os.environ.get("VF_AVOID", "").split(",") if x.strip())
 
 # VRAM budget the ModelManager plans against (RTX 5060 Ti: 15.48 GiB usable).
 # 14.5 (not 15.0): the CUDA context and allocator fragmentation take ~0.5-1GB of the 15.48GB card.

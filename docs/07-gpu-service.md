@@ -65,25 +65,41 @@ optional step window (`end`).
 
 ---
 
-## 7.6 Two workstations (`vf/client.py`, `config.API_HOSTS`, `config.HOST_AVOID`)
+## 7.6 Any number of GPU services (`vf/client.py`, `config.API_HOSTS`)
 
-- **Hosts:** `vf-ws` (Ubuntu, <vf-ws-ip>) and `vf-ws2` (Windows 11 + WSL2 Ubuntu 26.04, <vf-ws2-ip>). Same git
-  commit, same package versions (`uv pip freeze` identical), same model revisions (file sizes checked).
-  The list comes from `VF_API_URLS="label=url,…"` (set in vf-web's unit on vf-ws); `VF_API_URL` alone means one
-  host; with neither, the console uses a GPU service on the same machine (`http://127.0.0.1:8000`). The services
-  bind to `VF_HOST` (default `127.0.0.1`), set in each `vf-api` unit to the machine's Tailscale address. No address is
-  in the code (since 2026-12-04, for the public repository).
-- **Choice per step:** every UI action / CLI command runs in `client.session()`, which picks the reachable host
-  with the least work (this process's steps there + its `busy` flag + `queue_depth`; ties go to `vf-ws`) and keeps
-  the whole step there, so its models stay loaded. An unreachable host is asked again after 30 s.
-- **Heavy calls avoid vf-ws2:** Windows keeps part of that card's VRAM, so jobs that need nearly all 16 GB spill
+Since 2026-12-05 the console works with any number of GPU services; nothing in the code names a machine.
+
+- **The list:** `VF_API_URLS="label=url,label=url,…"` (as many as you like); `VF_API_URL` alone means one host;
+  with neither, the console uses a GPU service on the same machine (`http://127.0.0.1:8000`). Each service binds to
+  `VF_HOST` (default `127.0.0.1`). Services may differ in hardware and in the models they have installed.
+- **Choice per step:** every UI action / CLI command runs in `client.session()`, which picks the reachable host with
+  the least work (this console's steps there + its `busy` flag + `queue_depth`; ties go to the first listed) and
+  keeps the whole step there, so its models stay loaded. Stale hosts are asked together (a dead one doesn't delay
+  the choice); an unreachable host is asked again after 30 s.
+- **Routing per call** (`_base_for`): a call stays on the step's host unless that host can't or shouldn't take it.
+  - *Can't:* a FLUX.2 call goes only to hosts that have FLUX.2 installed (from the `models` list in `/health`, or
+    `/models` for older services). If none has it, the step fails with "no reachable GPU service has FLUX.2 klein
+    installed".
+  - *Shouldn't:* a host lists call kinds it would rather not take in `VF_AVOID` (reported in `/health` as `avoid`):
+    `control` (ControlNet generation, masked area regeneration), `refine`, `flux2`. Such a call moves to the least
+    busy host that takes it without reservation, and stays when there is none (slower, but it runs).
+    `VF_HOST_AVOID="label=control+refine,…"` adds the same from the console side, for services too old to report it.
+- **Parallel work:** the console runs up to `VF_WORKERS` actions at once (default: twice the number of hosts, at
+  least 4), so every GPU can be busy.
+- **Status:** `/api/health` asks all hosts at once; the header shows one dot per host.
+- **Logs:** a step's `service.host` lists every host it used, e.g. `ws2+ws1` when a call moved.
+- **Deploying:** `tools/deploy_ws.sh` updates the GPU service on every machine in `VF_SERVICE_HOSTS`
+  (`"sshalias=url …"`), and with `--restart-gpu` restarts each one that changed, only when it is idle.
+
+**The author's setup** (two machines, `vf-ws` and `vf-ws2`, both RTX 5060 Ti 16 GB):
+- `vf-ws2` is Windows 11 + WSL2. Windows keeps part of that card's VRAM, so jobs that need nearly all 16 GB spill
   into system RAM and run 3–4× slower (measured 2026-12-02: ControlNet generate 140–167 s vs 45 s, refine 144 s vs
-  93 s; a plain generate is equal, 16 s warm). `HOST_AVOID = {"vf-ws2": ("control", "refine")}`: a ControlNet
-  generate, a masked-generation area edit or a refine from a step on vf-ws2 is sent to vf-ws (queuing there).
-- **Logs:** a step's `service.host` lists every host it used, e.g. `vf-ws2+vf-ws`. The UI header shows both hosts.
-- **vf-ws2 settings** (in its `vf-api.service`): `VF_RAM_FLOOR_GB=1.5`; `VF_TE_PIN=0` (WSL refuses to pin more than
-  ~14 GB, so the text encoder is pinned layer by layer while copied: same output); `PYTORCH_CUDA_ALLOC_CONF=
+  93 s; a plain generate is equal, 16 s warm). So it avoids `control` and `refine` (until its service code is
+  updated, through `VF_HOST_AVOID` in vf-web's unit; afterwards through `VF_AVOID` in its own unit). FLUX.2 isn't
+  installed there, which the console detects by itself.
+- WSL settings (in its `vf-api.service`): `VF_RAM_FLOOR_GB=1.5`; `VF_TE_PIN=0` (WSL refuses to pin more than ~14 GB,
+  so the text encoder is pinned layer by layer while copied: same output); `PYTORCH_CUDA_ALLOC_CONF=
   garbage_collection_threshold:0.8` (expandable segments fail under WSL: "Failed to create GPU mapping", then an
   allocator assert). Windows `.wslconfig`: `memory=29GB`, `swap=8GB`, `vmIdleTimeout=-1`.
-- **vf-ws2 only runs while WSL runs:** after a Windows reboot, open Ubuntu once (linger is on, so the service then
-  starts by itself). Until then the Mac uses vf-ws alone.
+- WSL only runs while it's open: after a Windows reboot, open Ubuntu once (linger is on, so the service then starts by
+  itself). Until then the console uses `vf-ws` alone.

@@ -119,6 +119,9 @@ def health():
         "busy": mm.current_job,
         "queue_depth": mm.queue_depth,
         "loaded": [m["name"] for m in mm.status() if m["loaded"]],
+        # what this host offers, so a console with many GPU services can route each call (vf/client.py)
+        "models": sorted(mm.specs),
+        "avoid": list(config.AVOID),
         **gpu.snapshot(),
     }
 

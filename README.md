@@ -43,12 +43,12 @@ Details, measurements and the experiments behind each choice are in [docs/](docs
 flowchart LR
   B["Browser / phone<br/>review console UI"] -->|HTTP| C["Console + orchestrator<br/>vf/ (FastAPI)<br/>workspace/ · playground/"]
   C -->|REST, base64 images| G1["GPU service<br/>services/ (FastAPI)<br/>model manager"]
-  C -.->|optional 2nd host| G2["GPU service<br/>(another 16 GB GPU)"]
+  C -.->|any number of hosts| G2["more GPU services<br/>(one per 16 GB GPU)"]
   G1 --- M["Qwen-Image-2.1 · ControlNet-Union · FLUX.2 klein<br/>DWPose · BiRefNet · Qwen3.5-9B"]
 ```
 
 - **GPU service** (`services/`, `common/`): stateless FastAPI app that runs the models (`/generate`, `/refine`,
-  `/inpaint`, `/matte`, `/pose/extract`, `/llm/chat`, `/identity/analyze`, …). Several can run on several machines.
+  `/inpaint`, `/matte`, `/pose/extract`, `/llm/chat`, `/identity/analyze`, …). Run as many as you have GPUs.
 - **Console** (`vf/`): the orchestrator (steps, review state machine, agent prompts), the web console and a CLI. It
   owns all data (`workspace/`) and picks the least busy GPU service for each step. The Python package is `vf`.
 
@@ -138,10 +138,17 @@ sudo loginctl enable-linger $USER     # keep them running without a login sessio
 Without `enable-linger`, user services stop when you log out, and any step that is running is cut off (the console
 then offers **Recover** on that request).
 
-### Two GPUs on two machines
+### More GPUs: any number of GPU services
 
-Run the GPU service on both and list both for the console:
-`VF_API_URLS="ws1=http://10.0.0.2:8000,ws2=http://10.0.0.3:8000"`. Each step goes to the least busy one.
+Run the GPU service on as many machines (or GPUs) as you have and list them all for the console:
+
+```bash
+VF_API_URLS="ws1=http://10.0.0.2:8000,ws2=http://10.0.0.3:8000,ws3=http://10.0.0.4:8000"
+```
+
+Each step goes to the least busy service. The services don't need identical setups: a call that needs FLUX.2 goes
+only to services that have it downloaded, and a weaker machine can set `VF_AVOID=control,refine` so those heavy jobs
+go elsewhere when another service is free. Details: [docs §7.6](docs/07-gpu-service.md).
 
 ## Configuration
 
@@ -151,8 +158,11 @@ Run the GPU service on both and list both for the console:
 | `VF_VRAM_BUDGET_GB` | GPU service | `14.5` | VRAM the model manager plans against |
 | `VF_RAM_FLOOR_GB` | GPU service | `3.0` | system RAM that must stay free after any model load |
 | `VF_TE_PIN` | GPU service | `1` | `0` on WSL (it caps pinned memory): pin the text encoder layer by layer |
+| `VF_AVOID` | GPU service | — | call kinds this host should get only when no other is free: `control`, `refine`, `flux2` |
 | `VF_WEB_HOST`, `VF_WEB_PORT` | console | `127.0.0.1`, `8765` | listen address |
-| `VF_API_URLS` | console | — | GPU services, `label=url,label=url` |
+| `VF_API_URLS` | console | — | GPU services, `label=url,label=url,…` (any number) |
+| `VF_HOST_AVOID` | console | — | the same as `VF_AVOID`, set from the console: `label=control+refine,…` |
+| `VF_WORKERS` | console | 2 × hosts (≥ 4) | actions the console runs at once |
 | `VF_API_URL` | console, tools | `http://127.0.0.1:8000` | a single GPU service |
 | `VF_WORKSPACE` | console | `./workspace` | requests and the library (use another folder for tests) |
 | `VF_PLAYGROUND` | console | `./playground` | playground runs |

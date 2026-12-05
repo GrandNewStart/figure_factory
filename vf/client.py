@@ -26,6 +26,11 @@ _leases: dict[str, int] = {}          # label -> steps of this process running t
 _probe: dict[str, tuple] = {}         # label -> (time, health dict | None)
 
 
+def _stale(label: str, max_age: float = 5.0) -> bool:
+    t, h = _probe.get(label, (0.0, None))
+    return time.time() - t > (max_age if h is not None else 30.0)
+
+
 def _health_of(label: str, max_age: float = 5.0) -> dict | None:
     t, h = _probe.get(label, (0.0, None))
     if time.time() - t > (max_age if h is not None else 30.0):   # an unreachable host is asked again after 30 s
@@ -40,6 +45,11 @@ def _health_of(label: str, max_age: float = 5.0) -> dict | None:
 def pick_host() -> str:
     """The reachable workstation with the least work: this process's steps there + its own busy flag and queue
     (which also counts jobs of other processes, e.g. the CLI). Ties go to the first listed."""
+    stale = [l for l in config.API_HOSTS if _stale(l)]
+    if len(stale) > 1:   # ask the stale hosts together, so a dead one doesn't hold up the choice
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(16, len(stale))) as ex:
+            list(ex.map(_health_of, stale))
     best, score = None, None
     for i, label in enumerate(config.API_HOSTS):
         h = _health_of(label)
@@ -75,8 +85,8 @@ def host_label() -> str:
 
 
 def hosts_used() -> str:
-    """For the step log: the workstation(s) this step's calls went to, e.g. "vf-ws2+vf-ws" when a heavy call was
-    sent to another host (config.HOST_AVOID)."""
+    """For the step log: the GPU service(s) this step's calls went to, e.g. "ws2+ws1" when a call was sent to another
+    host (a model it lacks, or a kind of call it avoids)."""
     return "+".join(getattr(_local, "used", None) or [host_label()])
 
 
@@ -97,15 +107,54 @@ def _call_kind(path: str, payload: dict | None) -> str | None:
     return None
 
 
+_models: dict[str, set] = {}   # label -> registered model names (older services: from /models, asked once)
+
+
+def _models_of(label: str, h: dict) -> set | None:
+    if "models" in h:
+        return set(h["models"])
+    if label not in _models:
+        try:
+            _models[label] = {m["name"] for m in _get(config.API_HOSTS[label], "/models", 5)["models"]}
+        except (ServiceError, KeyError, TypeError):
+            return None
+    return _models[label]
+
+
+def _fit(label: str, kind: str | None) -> int | None:
+    """How well a host suits a call: None = can't (unreachable, or the model isn't installed); 1 = would rather not
+    (it declared the kind in VF_AVOID, or the console's VF_HOST_AVOID says so); 2 = fine."""
+    h = _health_of(label)
+    if h is None:
+        return None
+    if kind == "flux2":
+        models = _models_of(label, h)
+        if models is not None and not any(m.startswith("flux2") for m in models):
+            return None
+    avoid = set(h.get("avoid") or ()) | set(config.HOST_AVOID.get(label, ()))
+    return 1 if kind in avoid else 2
+
+
+def _load(label: str) -> int:
+    h = _health_of(label) or {}
+    return _leases.get(label, 0) + (1 if h.get("busy") else 0) + int(h.get("queue_depth") or 0)
+
+
 def _base_for(path: str, payload: dict | None) -> str:
-    """The session's host, unless it should not take this kind of call and another reachable host can."""
+    """The session's host, unless it can't or shouldn't take this kind of call: then the best other host (one that
+    takes it without reservation, least loaded first). Works for any number of hosts."""
     label = host_label()
     kind = _call_kind(path, payload)
-    if kind and kind in config.HOST_AVOID.get(label, ()):
-        other = next((o for o in config.API_HOSTS if o != label and kind not in config.HOST_AVOID.get(o, ())
-                      and _health_of(o) is not None), None)
-        if other:
-            label = other
+    if kind:
+        here = _fit(label, kind)
+        if here != 2:
+            ranked = sorted(((-(f := _fit(o, kind) or 0), _load(o), i, o) for i, o in enumerate(config.API_HOSTS)
+                             if o != label and _fit(o, kind)), key=lambda t: t[:3])
+            if ranked and (here is None or -ranked[0][0] > here):
+                label = ranked[0][3]
+            elif here is None and kind == "flux2":
+                raise ServiceError(503, "no reachable GPU service has FLUX.2 klein installed "
+                                        "(download it there, or choose a Qwen-Image model)")
     used = getattr(_local, "used", None)
     if used is not None and label not in used:
         used.append(label)
@@ -141,13 +190,20 @@ def _call(path: str, payload: dict | None = None, timeout: float = config.API_TI
 
 def health() -> dict:
     """Health of every workstation: {label: health dict, or {"error"}}."""
-    out = {}
-    for label, base in config.API_HOSTS.items():
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(item):
+        label, base = item
         try:
-            out[label] = _get(base, "/health", 10)
+            return label, _get(base, "/health", 10)
         except ServiceError as e:
-            out[label] = {"error": str(e)}
-        _probe[label] = (time.time(), None if "error" in out[label] else out[label])
+            return label, {"error": str(e)}
+
+    # all hosts at once: one unreachable host must not hold up the others
+    with ThreadPoolExecutor(max_workers=min(16, max(1, len(config.API_HOSTS)))) as ex:
+        out = dict(ex.map(one, config.API_HOSTS.items()))
+    for label, h in out.items():
+        _probe[label] = (time.time(), None if "error" in h else h)
     return out
 
 

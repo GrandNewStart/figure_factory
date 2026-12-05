@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy this checkout to the workstation that runs the console (vf-web) and the GPU service (vf-api).
+# Deploy this checkout: the console (vf-web) to one workstation, the GPU service (vf-api) to any number of them.
 # Never copies data: workspace/, playground/, models/ and logs/ stay where they are.
 #
 # Settings come from the environment or from a git-ignored .deploy.env next to this repo's README:
@@ -7,14 +7,15 @@
 #   VF_CONSOLE_DIR   console folder on it, relative to ~           default: figure_factory
 #   VF_SERVICE_DIR   GPU service folder on it, relative to ~       default: figure_factory
 #   VF_CONSOLE_URL   the console's URL, for the "is anything running?" check   (required)
-#   VF_API_URL       the GPU service's URL, for --restart-gpu      (required with --restart-gpu)
+#   VF_SERVICE_HOSTS GPU service machines as "sshalias=url ..." (space-separated)  default: VF_DEPLOY_HOST=VF_API_URL
+#   VF_API_URL       the GPU service's URL when there is only one (used by the default above)
 #
 # Static files (JS/CSS/HTML) are served fresh, so a UI-only change needs no restart. A Python change restarts
 # vf-web, but ONLY when no request is running (a restart kills the running step). The GPU service is restarted only
 # with --restart-gpu, and only when it is idle too.
 #   tools/deploy_ws.sh                 sync both, restart the console if its Python changed and nothing runs
 #   tools/deploy_ws.sh --no-restart    sync only
-#   tools/deploy_ws.sh --restart-gpu   also restart vf-api if the service code changed and it is idle
+#   tools/deploy_ws.sh --restart-gpu   also restart vf-api on each machine whose service code changed, when it is idle
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -f .deploy.env ] && . ./.deploy.env
@@ -24,19 +25,26 @@ SDIR=${VF_SERVICE_DIR:-figure_factory}
 : "${VF_CONSOLE_URL:?set VF_CONSOLE_URL (e.g. in .deploy.env) to the console URL, e.g. http://10.0.0.2:8765}"
 MODE=${1:-}
 
-sync() {   # sync <dest dir> <commit label> <paths...>; prints the changed files
-  local dest=$1 label=$2; shift 2
+SERVICE_HOSTS=${VF_SERVICE_HOSTS:-$HOST=${VF_API_URL:-}}
+
+sync() {   # sync <ssh host> <dest dir> <commit label> <paths...>; prints the changed files
+  local host=$1 dest=$2 label=$3; shift 3
   local changed
-  changed=$(rsync -ai --exclude __pycache__ --exclude '*.pyc' "$@" "$HOST:$dest/" | grep -E '^<f' || true)
-  ssh "$HOST" "cd ~/$dest && git add -A $* >/dev/null 2>&1; (git diff --cached --quiet || \
+  changed=$(rsync -ai --exclude __pycache__ --exclude '*.pyc' "$@" "$host:$dest/" | grep -E '^<f' || true)
+  ssh "$host" "cd ~/$dest && git add -A $* >/dev/null 2>&1; (git diff --cached --quiet || \
     git -c user.name=deploy -c user.email=deploy@localhost commit -qm '$label deploy $(date +%F\ %T)') 2>/dev/null; true"
   echo "$changed"
 }
 
-console=$(sync "$CDIR" console vf requirements.txt docs README.md tools)
-service=$(sync "$SDIR" service services common tools deploy requirements-gpu.txt download_models.sh)
-echo "console: ${console:-no changes}"
-echo "service: ${service:-no changes}"
+console=$(sync "$HOST" "$CDIR" console vf requirements.txt docs README.md tools)
+echo "console ($HOST): ${console:-no changes}"
+declare -a SVC_CHANGED=()
+for pair in $SERVICE_HOSTS; do
+  h=${pair%%=*}
+  changed=$(sync "$h" "$SDIR" service services common tools deploy requirements-gpu.txt download_models.sh)
+  echo "service ($h): ${changed:-no changes}"
+  grep -qE '\.py$|requirements-gpu\.txt$' <<<"$changed" && SVC_CHANGED+=("$pair")
+done
 [[ "$MODE" == "--no-restart" ]] && exit 0
 
 running() {   # prints the ids of running requests (exits non-zero if the console can't be asked)
@@ -56,12 +64,13 @@ else
   echo "no console Python change: no vf-web restart needed"
 fi
 
-if [[ "$MODE" == "--restart-gpu" ]] && grep -qE '\.py$|requirements-gpu\.txt$' <<<"$service"; then
-  : "${VF_API_URL:?set VF_API_URL to the GPU service URL for --restart-gpu}"
+for pair in "${SVC_CHANGED[@]:-}"; do
+  [ -z "$pair" ] && continue
+  h=${pair%%=*} url=${pair#*=}
+  if [[ "$MODE" != "--restart-gpu" ]]; then echo "service code changed on $h: restart its vf-api when idle (--restart-gpu)"; continue; fi
+  [ -n "$url" ] || { echo "no URL for $h in VF_SERVICE_HOSTS: not restarting it"; continue; }
   busy=$(running)
-  gpu=$(python3 -c "import json,sys,urllib.request; print(json.load(urllib.request.urlopen(sys.argv[1]+'/health',timeout=10)).get('busy') or '')" "$VF_API_URL")
-  if [ -n "$busy$gpu" ]; then echo "NOT restarting vf-api: busy (${busy}${gpu:+ gpu: $gpu}). Run again when idle."
-  else echo "idle: restarting vf-api"; ssh "$HOST" 'systemctl --user restart vf-api && sleep 20 && systemctl --user is-active vf-api'; fi
-elif grep -qE '\.py$' <<<"$service"; then
-  echo "service code changed: restart vf-api when idle (tools/deploy_ws.sh --restart-gpu)"
-fi
+  gpu=$(python3 -c "import json,sys,urllib.request; print(json.load(urllib.request.urlopen(sys.argv[1]+'/health',timeout=10)).get('busy') or '')" "$url" 2>/dev/null || echo unreachable)
+  if [ -n "$busy$gpu" ]; then echo "NOT restarting vf-api on $h: busy (${busy}${gpu:+ gpu: $gpu}). Run again when idle."
+  else echo "idle: restarting vf-api on $h"; ssh "$h" 'systemctl --user restart vf-api && sleep 20 && systemctl --user is-active vf-api'; fi
+done

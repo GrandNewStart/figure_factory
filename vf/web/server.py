@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import logging
 import shutil
 import tempfile
@@ -40,7 +41,8 @@ try:   # playground runs left queued/running by a stop can't be running now
     playground.mark_interrupted()
 except OSError:
     pass
-pool = ThreadPoolExecutor(max_workers=4)
+# background actions: enough threads to keep every GPU service busy (VF_WORKERS overrides)
+pool = ThreadPoolExecutor(max_workers=int(os.environ.get("VF_WORKERS") or max(4, 2 * len(config.API_HOSTS))))
 _jobs: dict[str, dict] = {}          # request_id -> {"action", "state": running|error|done, "error"}
 _jobs_lock = threading.Lock()
 
