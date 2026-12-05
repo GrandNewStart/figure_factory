@@ -84,7 +84,7 @@ def _model(ctx: Context, prev_inputs: dict | None) -> str:
 
 def _execute_inpaint(ctx: Context, inputs: dict, role: str, identity: bytes | None = None,
                      extra: dict | None = None) -> tuple[dict, StepOutput]:
-    """Area edit (DOCUMENTATION §3.7): the workstation changes only the masked area of `inpaint.base`."""
+    """Area edit (docs §3.7): the workstation changes only the masked area of `inpaint.base`."""
     ip = inputs["inpaint"]
     r = client.inpaint(ctx.req.path_of(ip["base"]).read_bytes(), ctx.req.path_of(ip["mask"]).read_bytes(),
                        ip.get("text") or ip["instruction"], identity=identity, method=ip.get("method", "edit"),
@@ -899,7 +899,7 @@ class GenerateStep(Step):
         elif strip_pose and control is not None:   # an edited or saved 2D pose: the plan's view words were stripped too
             pa = next((a for a in pose["outputs"]["artifacts"] if a.get("role") == "pose"), None)
             view = skeleton_view(json.loads(ctx.req.path_of(pa).read_text())["pose"]) if pa else ""
-        if from_scene:   # how the character is put onto the 3D shot (phase-4 comparison, DOCUMENTATION §11.7)
+        if from_scene:   # how the character is put onto the 3D shot (phase-4 comparison, docs §11.7)
             strategy = (prev or {}).get("strategy") or config.SCENE_STRATEGY
             if prev is None and strategy == "AN" and view_kind in BACK_VIEWS:
                 # a body's normal map looks the same from the front and from behind; it turned a back view to the front

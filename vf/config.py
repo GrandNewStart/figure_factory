@@ -69,7 +69,7 @@ CONTROL_SCALE_SCENE = 1.0
 # When the vision LLM says a scene render misses the request, its complaint goes back to the LLM as a correction
 # and the scene is rendered again, at most this many times (0 = off). Each round costs ~20-40 s (LLM + render).
 SCENE_CHECK_ROUNDS = 2
-# How generate puts the character onto a 3D scene (phase-4 comparison, DOCUMENTATION §11.7):
+# How generate puts the character onto a 3D scene (phase-4 comparison, docs §11.7):
 #   "AN" (default) skeleton + the scene's normal map, soft (NORMAL_SCALE for the first NORMAL_END of the steps)
 #   "A"  skeleton only (most freedom)
 #   "B"  edit a grey version of the 3D render into the character, plus the skeleton (closest to the 3D body, but
@@ -81,7 +81,7 @@ SCENE_NORMAL_END = 0.5
 # generated image follows the scene: pose match (generate advisory) at least this much.
 SCENE_REFINE_MIN_POSE = 0.85
 # Area edits (inpainting) on the identity and generate steps: "edit" (crop, Qwen edit, paste) or "inpaint" (masked
-# generation through the ControlNet's inpaint inputs). See DOCUMENTATION §11.8.
+# generation through the ControlNet's inpaint inputs). See docs §11.8.
 INPAINT_METHOD = "edit"
 SCENE_EDIT_REF_RESOLUTION = 640   # two references + control: 768 exceeds the 14.5 GB budget at 896x1152
 CONTROL_SCALE = 1.0           # ControlNet strength for the accepted skeleton (0.7 looked the same in tests)

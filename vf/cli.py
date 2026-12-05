@@ -158,7 +158,7 @@ def _main(argv: list[str] | None = None) -> None:
     ap.add_argument("--no-open", action="store_true", help="don't open images in Preview")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("new", "session"):
-        p = sub.add_parser(name, help="a new request of one category (DOCUMENTATION §3.0)")
+        p = sub.add_parser(name, help="a new request of one category (docs §3.0)")
         p.add_argument("category", nargs="?", choices=tuple(config.CATEGORIES))
         p.add_argument("prompt", nargs="?", default="")
         p.add_argument("--ref", action="append", default=[], help="image from disk: identity reference (repeatable), "

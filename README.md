@@ -35,7 +35,7 @@ The models used at once would not fit naively. A model manager loads and evicts 
 - a fitted VRAM estimator picks a memory mode per job, or asks the caller to use smaller reference images;
 - the agent LLM (FP8) and the image models take turns on the GPU.
 
-Details, measurements and the experiments behind each choice are in [DOCUMENTATION.md](DOCUMENTATION.md).
+Details, measurements and the experiments behind each choice are in [docs/](docs/README.md).
 
 ## Architecture
 
@@ -167,7 +167,7 @@ common/             GPU service: configuration and the VRAM/RAM-aware model mana
 tools/              SMPL-X asset builder, smoke tests, probes, deploy script
 deploy/             systemd user units and an environment file template
 download_models.sh  model weights
-DOCUMENTATION.md    the full system documentation and design record
+docs/               the full system documentation and design record, one file per section
 ```
 
 ## Models and licenses
@@ -189,6 +189,6 @@ So the system as configured is for personal and research use.
 
 ## Documentation
 
-[DOCUMENTATION.md](DOCUMENTATION.md) covers every step, the review rules, the log format, the GPU service API, the
+[docs/](docs/README.md) covers every step, the review rules, the log format, the GPU service API, the
 VRAM policy, performance numbers and the experiments behind the design (pose control, 3D-scene strategies, area
 edits, other image models). It was written while the system was built.

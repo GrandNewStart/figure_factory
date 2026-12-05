@@ -1,4 +1,4 @@
-"""Global assets shared across requests: identities and poses (DOCUMENTATION §5.4, owner requirement in Appendix A).
+"""Global assets shared across requests: identities and poses (docs §5.4).
 
     workspace/identities/{identity_id}.png          the identity image (figure crop or generated reference)
                          {identity_id}.face.png     extra images: {id}.{role}.{ext}

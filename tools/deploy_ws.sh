@@ -33,7 +33,7 @@ sync() {   # sync <dest dir> <commit label> <paths...>; prints the changed files
   echo "$changed"
 }
 
-console=$(sync "$CDIR" console vf requirements.txt DOCUMENTATION.md README.md tools)
+console=$(sync "$CDIR" console vf requirements.txt docs README.md tools)
 service=$(sync "$SDIR" service services common tools deploy requirements-gpu.txt download_models.sh)
 echo "console: ${console:-no changes}"
 echo "service: ${service:-no changes}"
