@@ -11,9 +11,13 @@ import urllib.request
 from pathlib import Path
 
 
+HEADERS = {"Content-Type": "application/json",   # FF_API_TOKEN: needed when the service sets one
+           **({"Authorization": f"Bearer {os.environ['FF_API_TOKEN']}"} if os.environ.get("FF_API_TOKEN") else {})}
+
+
 def call(url, path, payload=None, timeout=600):
     data = json.dumps(payload).encode() if payload is not None else None
-    req = urllib.request.Request(url + path, data=data, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(url + path, data=data, headers=HEADERS)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.load(r)
 

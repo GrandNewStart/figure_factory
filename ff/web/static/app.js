@@ -311,7 +311,6 @@ function stepBody(l) {
   if (inp.mode === "inpaint" && inp.inpaint && !l.error) {
     h += areaEditBody(l, rid);
     if (l.step === "generate" && adv.pose_similarity != null) h += `<div class="adv info">Pose match <span class="score ${scoreClass(adv.pose_similarity)}">${adv.pose_similarity.toFixed(2)}</span></div>`;
-    if (l.step === "identity" && inp.generation_prompt) h += `<div class="adv info">Generation prompt updated to match: ${esc(inp.generation_prompt)}</div>`;
     if (l.step === "identity") h += viewsRow(l);
     if (adv.note) h += `<div class="adv info">${esc(adv.note)}</div>`;
     h += `<details><summary>Details</summary><h3>Log #${l.seq}</h3><pre>${esc(JSON.stringify({ ...l, artifacts: undefined, traceback: l.traceback ? "(hidden)" : null }, null, 2))}</pre></details>`;
@@ -323,8 +322,8 @@ function stepBody(l) {
       if (l.artifacts.length) h += `<div class="gallery" style="margin-top:10px">${l.artifacts.map((a) => fig(a.thumb, a.role, true)).join("")}</div>`;
       break;
     case "plan": {
-      const keys = [["title", "title"], ["style", "style"], ["identity_mode", "identity"], ["character_description", "character"],
-        ["identity_prompt", "identity prompt"], ["pose_description", "pose"], ["generation_prompt", "generation prompt"], ["notes", "notes"]];
+      const keys = [["title", "title"], ["style", "style"], ["character_description", "character"],
+        ["pose_description", "pose"], ["generation_prompt", "generation prompt"]];
       h += `<div class="kv">${keys.filter(([k]) => data[k]).map(([k, lbl]) => `<div class="k">${lbl}</div><div class="v">${esc(data[k])}</div>`).join("")}</div>`;
       break;
     }

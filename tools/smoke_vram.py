@@ -18,9 +18,13 @@ import urllib.request
 from pathlib import Path
 
 
+HEADERS = {"Content-Type": "application/json",   # FF_API_TOKEN: needed when the service sets one
+           **({"Authorization": f"Bearer {os.environ['FF_API_TOKEN']}"} if os.environ.get("FF_API_TOKEN") else {})}
+
+
 def post(url, payload, timeout=900):
     req = urllib.request.Request(url + "/generate", data=json.dumps(payload).encode(),
-                                 headers={"Content-Type": "application/json"})
+                                 headers=HEADERS)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.status, json.load(r)

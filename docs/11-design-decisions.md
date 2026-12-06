@@ -114,7 +114,7 @@ suit), 4 views each, fixed seeds:
 
 - Wording the direction ("faces the left edge of the image, the left arm nearest to the camera") gave the same image
   pixel for pixel: the profile direction comes from the model's bias, not from the prompt or the skeleton's nose.
-- Chosen: **B + mirror trick for the left view** (§3.2). On the same 4 identities: 16 of 16 views correct, every
+- Chosen: **B + mirror trick for the left view** (§3.1). On the same 4 identities: 16 of 16 views correct, every
   profile facing the right way at the first try (the DWPose check agreed every time), the outfit, hair and
   shoes the same in all four views, and arms crossed / hands behind the head turned into a relaxed standing pose.
   About 40–50 s per view.
@@ -125,7 +125,7 @@ concentrated in a few 3D-scene requests retried many times: three-quarter back v
 29 attempts on one request) and a high-angle mid-air pose (~0.6, 23 attempts).
 
 Test: 7 hard poses (the owner's 3 failing skeletons, used as stick figures only, plus 4 hard scenes from §11.7) ×
-the 2 test characters of §11.7 × 2 seeds. Pipeline-style prompts with the cleaned pose text (§3.4).
+the 2 test characters of §11.7 × 2 seeds. Pipeline-style prompts with the cleaned pose text (§3.3).
 
 | Model | Mean pose score | Time per image | Notes |
 |---|---|---|---|
@@ -135,13 +135,13 @@ the 2 test characters of §11.7 × 2 seeds. Pipeline-style prompts with the clea
 
 Findings:
 - **No model is clearly better on pose.** FLUX.2 is faster, and its identity and image quality are good. It stays
-  installed (`POST /flux2/batch`, `services/stages/flux2.py`); the owner can pick it for any generation (§3.8).
+  installed (`POST /flux2/batch`, `services/stages/flux2.py`); the owner can pick it for any generation (§3.7).
   - Weights: `black-forest-labs/FLUX.2-klein-9B` (FLUX Non-Commercial License) and the RefControl pose LoRA
     (Apache-2.0).
   - Loading: the text encoder (Qwen3-8B FP8) and the transformer (FP8, LoRA merged in bf16 on the CPU, quantized
     block by block) never share the GPU. Free RAM never went below 11 GB.
 - **The old pose text did real damage.** With the pre-fix "A nude mannequin is…" wording, Turbo drew a bald mannequin
-  head or a bare mannequin body (8 of 8 images on those poses). Fixed in §3.4.
+  head or a bare mannequin body (8 of 8 images on those poses). Fixed in §3.3.
 - **The pose score misleads on extreme camera angles.** It scales both skeletons by torso length. In the owner's
   low-camera scene the projected torso is 101 px, so the target's legs are 4.4 torso lengths long (about 1.4 in a
   normal photo). Images with the right pose (back turned, hands on hips) scored 0.07–0.19, and the mannequins drawn

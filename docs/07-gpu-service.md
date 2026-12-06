@@ -28,7 +28,7 @@ boundary). Images travel as base64 PNG/JPEG.
 | `POST /pose/render`                                  | Skeleton image from pose JSON                    | `pose`, `width`, `height`, `background_b64` → PNG                                                                                                                                                                                                                                                                                             |
 | `POST /identity/analyze`                             | Mode B identity                                  | `image_b64`, `select` → face PNG, figure PNG, people, warnings                                                                                                                                                                                                                                                                                |
 | `POST /refine`                                       | Face/hand restoration (visible parts only)       | `image_b64`, `identity_b64`, `regions`, `style`, `seed`, `verify` (default true), `regions_hint` (3D scene: `pose`, `visibility`) → PNG, overlay, refined `regions`, `skipped` (with reasons), `meta.verify`                                                                                                                                                                                   |
-| `POST /inpaint`                                      | Area edit (§3.7)                                 | `image_b64`, `mask_b64` (white = change), `instruction`, `identity_b64`, `method` (`edit`\|`inpaint`), `seed` → PNG, overlay PNG, meta (box, work size, timings) |
+| `POST /inpaint`                                      | Area edit (§3.6)                                 | `image_b64`, `mask_b64` (white = change), `instruction`, `identity_b64`, `method` (`edit`\|`inpaint`), `seed` → PNG, overlay PNG, meta (box, work size, timings) |
 | `POST /matte`                                        | Background removal                               | `image_b64`, `method` (`birefnet`\|`qwen`), `resolution`, `decontaminate` → RGBA PNG, alpha stats                                                                                                                                                                                                                                             |
 | `GET /body/model?gender=` · `GET /body/meta?gender=` | SMPL-X body assets (static, no GPU)              | `neutral` / `male` / `female` → skinned glTF · joint and shape JSON. 404 until the assets are built                                                                                                                                                                                                                                           |
 | `POST /llm/chat`                                     | Local LLM                                        | `messages` (text / `image_b64` parts), `max_new_tokens`, `temperature`, `thinking` → `text`, `reasoning`, `usage`, timings                                                                                                                                                                                                                    |
@@ -103,3 +103,14 @@ Since 2026-12-05 the console works with any number of GPU services; nothing in t
   allocator assert). Windows `.wslconfig`: `memory=29GB`, `swap=8GB`, `vmIdleTimeout=-1`.
 - WSL only runs while it's open: after a Windows reboot, open Ubuntu once (linger is on, so the service then starts by
   itself). Until then the console uses `ff-ws` alone.
+
+## 7.7 Access token (`FF_API_TOKEN`, optional)
+
+A GPU service that listens on a network address can be used by anyone who reaches it. With `FF_API_TOKEN` set, it
+refuses every call without `Authorization: Bearer <token>` (HTTP 401), except `/health`, which stays open for probes
+and the deploy script. `/health` reports `auth: {required, ok}`, where `ok` says whether the caller's token fits (null when
+none was sent). The console sends its own `FF_API_TOKEN` to every service. A health reply with `required` and not
+`ok` makes that service unusable for routing, like an unreachable one, with the error "rejected the token". A service
+without a token ignores the header, so mixed fleets work. `tools/setup.sh --token new` makes a token and prints it once;
+pass it to the other machines with `--token VALUE`. Tested 2026-12-06 on a second service on a spare port: no or wrong
+token gave 401, the right one 200, and routing skipped the service with the wrong token and used the other.

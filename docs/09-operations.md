@@ -2,6 +2,7 @@
 
 | Task                            | Command                                                                                                               |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Set up a machine (any layout)   | `tools/setup.sh --role all\|gpu\|console …` (README "Choose a layout"; `--help` for options)                         |
 | Connect                         | `ssh ff-ws` · second workstation: `ssh <user>@<ff-ws2-ip>` (WSL; §7.6)                                              |
 | Service status / restart        | `ssh ff-ws 'systemctl --user status ff-api'` · `… restart ff-api`                                                     |
 | Service log                     | `ssh ff-ws 'tail -f ~/Desktop/vision_factory_services/logs/api.log'`                                                  |

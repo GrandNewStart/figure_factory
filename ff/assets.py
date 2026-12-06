@@ -123,7 +123,7 @@ class Assets:
         read = lambda a: req.path_of(a).read_bytes()
         ext = lambda a: a["file"].rsplit(".", 1)[-1]
         source = {"request_id": req.id, "seq": entry["seq"], "step": step}
-        label = (plan or {}).get("title") or req.summary.get("prompt", "")[:60]
+        label = inputs.get("title") or (plan or {}).get("title") or req.summary.get("prompt", "")[:60]
         if step == "identity":
             refs = by_role("identity_ref")
             if not refs:
@@ -142,7 +142,6 @@ class Assets:
                 "label": label,   # the character as adjusted in the identity step, else the request's
                 "description": (inputs.get("character") or {}).get("description")
                 or (plan or {}).get("character_description"),
-                "generation_prompt": inputs.get("generation_prompt") or (plan or {}).get("generation_prompt"),
                 "identity_mode": inputs.get("mode"), "source": source})
         if step in ("pose", "scene"):
             pose_art = by_role("pose")

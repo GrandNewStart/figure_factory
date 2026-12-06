@@ -16,9 +16,9 @@ vision_factory/
                  /api/requests/{id}/scene_edit: a scene saved in the editor becomes a new scene attempt
                  /api/assets?kind=, DELETE /api/assets/{kind}/{id}, /assets/{kind}/{file}: the library (§5.4)
                  /api/requests/{id}/use_asset: swap a saved identity / pose into the step awaiting review
-                 /api/requests/{id}/inpaint: area edit of the identity / generate attempt awaiting review (§3.7)
+                 /api/requests/{id}/inpaint: area edit of the identity / generate attempt awaiting review (§3.6)
                  /api/requests/{id}/views: another seed for the view awaiting review (§3.0), or new turnaround
-                 views for an older request's identity attempt (§3.2)
+                 views for an older request's identity attempt (§3.1)
                  /api/requests/{id}/revisit {seq}: go back to an earlier attempt (§4; no GPU run)
   tools/         smoke_generate.py · smoke_vram.py
   workspace/     requests/, identities/, poses/ (git-ignored if put under git)
@@ -47,7 +47,7 @@ vision_factory/
   fields: prompt, reference images, library pickers (saved identity, saved 3D pose, or any library image, including
   an identity's four views, for Refine and Matte) and a disk upload. Below it, a category filter and the request list
   (old multi-step requests are hidden).
-- **3D scenes:** keep a review page open while a Pose request runs; the page renders it (§3.3′).
+- **3D scenes:** keep a review page open while a Pose request runs; the page renders it (§3.2).
 - **Library** (header): Identities (with their four views), Poses, Images (§5.4). "Use a saved pose" on the Pose
   review card.
 - **Sources card:** a category request shows what its step works on (identity and views, pose, input image).
@@ -79,7 +79,7 @@ vision_factory/
 
 ## 8.5 3D scene editor (`body3d.js`; preview page `/scene.html`)
 
-The editor of the scene step (§3.3′): "Edit in 3D" on a scene review card. The same page also runs hidden
+The editor of the scene step (§3.2): "Edit in 3D" on a scene review card. The same page also runs hidden
 to render scene jobs. A stand-alone preview page, linked from the header ("3D scene editor (preview)"),
 exports, checks the export with DWPose (`/api/scene/check`), and saves nothing.
 
@@ -133,7 +133,7 @@ exports, checks the export with DWPose (`/api/scene/check`), and saves nothing.
 
 ## 8.5′ Playground (`ff/playground.py`, `playground.js`; owner request 2026-12-03)
 A separate panel (top bar: **Playground**) for free generation outside the request pipeline; nothing is reviewed.
-- Model (Turbo / base / FLUX.2, §3.8), any prompt, and up to 8 input images, each a **reference** (image 1, image 2…)
+- Model (Turbo / base / FLUX.2, §3.7), any prompt, and up to 8 input images, each a **reference** (image 1, image 2…)
   or the one **pose skeleton** (Qwen: ControlNet; FLUX.2: the pose LoRA, which needs a reference too: the skeleton is
   image 1, the first reference image 2). Size presets, custom W×H, or "match the skeleton, else image 1" (~1 MP);
   1–4 images per run (seeds seed, seed+1, …; random when empty); steps (model default when empty).

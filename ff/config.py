@@ -12,6 +12,8 @@ REQUESTS = WORKSPACE / "requests"   # one folder per request; identities/ and po
 API_URL = os.environ.get("FF_API_URL", "http://127.0.0.1:8000")
 API_HOSTS = dict(x.strip().split("=", 1) for x in os.environ["FF_API_URLS"].split(",") if x.strip()) \
     if os.environ.get("FF_API_URLS") else {"local": API_URL}
+# Shared secret sent to every GPU service (Authorization: Bearer); needed when a service sets FF_API_TOKEN.
+API_TOKEN = os.environ.get("FF_API_TOKEN", "").strip() or None
 # Any number of GPU services can be listed. Each call goes to the step's host unless that host can't or shouldn't
 # take it (ff/client.py `_base_for`): a host without FLUX.2 installed never gets a FLUX.2 call (from its /health
 # "models"), and a host that declares FF_AVOID (e.g. control,refine on a GPU that loses VRAM to Windows + WSL: such
@@ -23,14 +25,9 @@ HOST_AVOID = {k.strip(): tuple(x for x in v.split("+") if x) for k, v in
 API_TIMEOUT_S = 900
 LLM_TIMEOUT_S = 300           # LLM replies take < 2 min; a lost reply is retried once (ff.client.llm_chat)
 
-# Order of reviewed steps for a 2D-skeleton request (the default).
-PIPELINE = ["plan", "identity", "pose", "generate", "refine", "matte"]
-# 3D-scene requests (pose_source "3d"): the scene step (a posed SMPL-X body + camera) replaces the pose step.
-PIPELINE_3D = ["plan", "identity", "scene", "generate", "refine", "matte"]
-
-
-def pipeline_for(pose_source: str | None) -> list[str]:
-    return list(PIPELINE_3D if pose_source == "3d" else PIPELINE)
+# Steps of the old all-in-one requests (before 2026-12-01). Only a fallback for an old request whose summary has no
+# "pipeline": every request stores its own step list.
+PIPELINE = ["identity", "pose", "generate", "refine", "matte"]   # their "plan" step was removed (2026-12-06)
 
 
 # Request categories (owner requirement 2026-12-01; docs §3.0): every request is ONE reviewed step. Sources come

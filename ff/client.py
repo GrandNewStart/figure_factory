@@ -161,22 +161,39 @@ def _base_for(path: str, payload: dict | None) -> str:
     return config.API_HOSTS[label]
 
 
+def _headers(extra: dict | None = None) -> dict:
+    """FF_API_TOKEN goes to every GPU service; one without a token ignores it."""
+    return {**(extra or {}), **({"Authorization": f"Bearer {config.API_TOKEN}"} if config.API_TOKEN else {})}
+
+
+TOKEN_REJECTED = "rejected the token: set the same FF_API_TOKEN on the console and on the GPU service"
+
+
 def _get(base: str, path: str, timeout: float) -> dict:
     try:
-        with urllib.request.urlopen(base + path, timeout=timeout) as r:
-            return json.load(r)
+        with urllib.request.urlopen(urllib.request.Request(base + path, headers=_headers()), timeout=timeout) as r:
+            out = json.load(r)
+    except urllib.error.HTTPError as e:
+        raise ServiceError(e.code, f"GPU service {base} {TOKEN_REJECTED}" if e.code == 401 else
+                           f"GPU service {base}: HTTP {e.code}") from None
     except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
         raise ServiceError(0, f"workstation unreachable ({base}): {e}") from None
+    auth = out.get("auth") if path == "/health" and isinstance(out, dict) else None
+    if auth and auth.get("required") and auth.get("ok") is not True:   # unusable: every real call would get a 401
+        raise ServiceError(401, f"GPU service {base} {TOKEN_REJECTED}")
+    return out
 
 
 def _call(path: str, payload: dict | None = None, timeout: float = config.API_TIMEOUT_S) -> dict:
     data = json.dumps(payload).encode() if payload is not None else None
     base = _base_for(path, payload)
-    req = urllib.request.Request(base + path, data=data, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(base + path, data=data, headers=_headers({"Content-Type": "application/json"}))
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
+        if e.code == 401:
+            raise ServiceError(401, f"GPU service {base} {TOKEN_REJECTED}") from None
         try:
             body = json.load(e)
         except Exception:
@@ -226,9 +243,11 @@ def body_asset(kind: str, gender: str = "neutral") -> bytes:
     assert kind in ("model", "meta")
     url = f"{_url()}/body/{kind}?gender={urllib.parse.quote(gender)}"
     try:
-        with urllib.request.urlopen(url, timeout=config.API_TIMEOUT_S) as r:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=_headers()), timeout=config.API_TIMEOUT_S) as r:
             return r.read()
     except urllib.error.HTTPError as e:
+        if e.code == 401:
+            raise ServiceError(401, f"GPU service {_url()} {TOKEN_REJECTED}") from None
         try:
             detail = json.load(e).get("detail")
         except Exception:

@@ -15,7 +15,6 @@ import base64
 import io
 import json
 import logging
-from typing import Literal
 
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -26,22 +25,13 @@ log = logging.getLogger("ff.agent")
 
 
 # ---- schemas -------------------------------------------------------------------------------------
-class Plan(BaseModel):
-    title: str = Field(description="Short title for this request, under 8 words")
-    style: str = Field(description="Visual style, e.g. 'photorealistic studio photo', 'anime cel illustration'")
-    character_description: str = Field(description="Who the character is: face, hair, body, outfit, accessories")
-    identity_mode: Literal["generated", "reference", "reuse"]
-    identity_prompt: str = Field(description="Complete image prompt for a neutral reference image of this "
-                                             "character: the full character description and style, then full "
-                                             "body, front view, standing upright, arms relaxed, plain light-grey "
-                                             "studio background. Must NOT contain the target pose. Empty string "
-                                             "if identity_mode is not 'generated'.")
-    pose_description: str = Field(description="The target pose in concrete body terms (limbs, weight, gaze)")
-    generation_prompt: str = Field(description="Prompt for the final generation, which receives the identity "
-                                               "image(s) as references: refer to 'the person in the reference "
-                                               "image', describe the pose, keep identity/outfit unchanged, plain "
-                                               "light-grey studio background, full body in frame")
-    notes: str = Field(description="Assumptions you made and anything the reviewer should check")
+class GenerationPlan(BaseModel):
+    title: str = Field(description="Short title for this image, under 8 words")
+    style: str = Field(description="The image's visual style/medium, e.g. 'photorealistic studio photo', 'anime cel "
+                                   "illustration': the one the request names, else the reference image's")
+    generation_prompt: str = Field(description="The image prompt: the person in the reference image (appearance "
+                                               "unchanged unless the request changes it), the style, the setting, "
+                                               "full body in frame; nothing about the pose")
 
 
 class GenerationRevision(BaseModel):
@@ -72,9 +62,8 @@ class CharacterBuild(BaseModel):
         '"features" (face, skin, body build, distinguishing marks), "outfit" (every garment and the shoes, with '
         'colours). ADD any other key the character needs, e.g. "hair", "accessories", "expression", "makeup". '
         'Nothing about pose, gesture, background, lighting or framing'))
-    generation_prompt: str = Field(description="The current generation prompt rewritten so its character AND its "
-                                               "style match the sheet exactly (no overridden value left); its pose, "
-                                               "framing and background wording unchanged")
+    title: str = Field("", description="A short name for the character as this sheet describes it, under 8 "
+                                       "words; nothing in it may contradict the sheet (sex, age, style, outfit...)")
     new_seed: bool = Field(False, description="True only if the newest entry asks for a different variation")
     rationale: str = Field("", description="One sentence: what the newest entries changed")
 
@@ -83,7 +72,7 @@ class CharacterBuild(BaseModel):
     def _nest_flat_reply(cls, v):
         """The local LLM sometimes writes the sheet's keys at the top level instead of under "character"."""
         if isinstance(v, dict) and "character" not in v and any(k in v for k in SHEET_KEYS):
-            own = ("generation_prompt", "new_seed", "rationale")
+            own = ("title", "new_seed", "rationale")
             return {**{k: v[k] for k in own if k in v}, "character": {k: x for k, x in v.items() if k not in own}}
         return v
 
@@ -103,8 +92,6 @@ class ReferenceIdentityRevision(BaseModel):
                                               "(e.g. 'Change her hair to short platinum-blonde hair.'). Empty "
                                               "string if the feedback only chooses which person or which crop "
                                               "to use, or asks for nothing visual")
-    generation_prompt: str = Field(description="The generation prompt with the same appearance change applied, "
-                                               "pose unchanged; unchanged if edit_instruction is empty")
     character_description: str = Field(description="The character's description (face, hair, body, outfit, "
                                                     "accessories) with the feedback applied; unchanged otherwise")
     style: str = Field(description="The visual style with the feedback applied (e.g. 'anime cel illustration'); "
@@ -220,23 +207,17 @@ against the request; ignore clothing, objects, setting and style words, which th
 RIGHT mean the person's own sides (when they face the camera, their right side is on the image's left). Be \
 strict but fair: small differences in angle are fine."""
 
-
-PLAN_SYSTEM = """You plan image-generation requests for a pipeline that produces images of one character in a \
-requested pose with a plain background. The pipeline: (1) plan (you), (2) identity: get a reference image of the \
-character, (3) generate: the image model (Qwen-Image-2.1) receives the identity image(s) as references plus your \
-generation_prompt and renders the character in the pose. A human reviews every step.
-
-Identity mode rules: 'reference' if the user supplied identity images, 'reuse' if they reuse an identity from \
-an earlier request, otherwise 'generated'. Keep the user's intent; don't invent a different character. Write \
-prompts as plain descriptive English for an image model (no markdown, no lists). Every prompt field must be a \
-complete, self-contained prompt written for this character: never copy the field descriptions. The identity \
-image must be neutral (no target pose), because the pose is applied in the generate step. If the user gave \
-reviewer feedback on an earlier plan, rewrite every affected field so the feedback is fully applied (e.g. a \
-changed colour must not leave the old colour anywhere), and keep everything else unchanged."""
+GENERATION_PLAN_SYSTEM = """You write the prompt for one image generation. The image model (Qwen-Image-2.1) \
+receives a reference image of the character (shown above), a pose skeleton that sets the body pose, and your \
+prompt. Refer to the person as 'the person in the reference image' and keep their face, hair, body and outfit \
+identical to the reference unless the user's request changes them. State the style. Describe the setting the \
+request asks for, else a plain light-grey studio background, with the full body in frame. Never describe the \
+pose, stance, gesture, limbs or hands, not even 'standing', 'sitting' or 'walking': the skeleton sets them, and pose words that disagree with it spoil the image. \
+Plain descriptive English for an image model (no markdown, no lists)."""
 
 CHARACTER_SYSTEM = """You keep the character sheet of one image-generation request. You get the history of \
-everything said about the character, oldest first: the user's original request, the accepted plan, and each \
-reviewer adjustment of the identity image. Build ONE consistent character from the whole history. A later entry \
+everything said about the character, oldest first: the user's original request and each reviewer adjustment \
+of the identity image. Build ONE consistent character from the whole history. A later entry \
 overrides an earlier one wherever they conflict (style, sex, age, ethnicity, body, hair, clothing, colours, \
 accessories...): the sheet must not keep any overridden value anywhere, in any key. Keep everything later entries \
 don't change. An entry that only chooses a person or a crop, or asks for nothing visual, changes nothing. Describe \
@@ -334,61 +315,35 @@ class Agent:
                                                          f"only the JSON object."}]
         return None, {**info, "engine": "rules", "note": "local LLM gave invalid JSON twice"}
 
-    # ---- plan ----------------------------------------------------------------------------------
-    def make_plan(self, user_prompt: str, identity_images: list[bytes], mode: str,
-                  previous: dict | None = None, feedback: str | None = None) -> tuple[dict, dict]:
+    # ---- generate request: the prompt for one saved identity + one saved pose ----------------------
+    def generation_plan(self, request: str, identity_image: bytes, character: str | None = None) -> tuple[dict, dict]:
+        """Title, style and generation prompt of a generate request (docs §3.3.1). `request`: the user's text (setting,
+        style; may be empty); `character`: the saved identity's description. The pose comes from a skeleton."""
         if self.engine == "local":
-            content: list = [_image_part(b) for b in identity_images]
-            text = f"User request:\n{user_prompt}\n\nIdentity source: {mode}"
-            if identity_images:
-                text += (f" ({len(identity_images)} identity image(s) attached above; describe the character "
-                         f"from them, and let the user's text override them where it conflicts)")
-            if previous:
-                text += f"\n\nPrevious plan:\n{Plan(**previous).model_dump_json(indent=2)}\n\nReviewer feedback:\n{feedback}"
-            content.append({"type": "text", "text": text})
-            plan, info = self._ask(PLAN_SYSTEM, content, Plan)
-            if plan is not None:
-                plan.identity_mode = mode  # the source of identity is a fact, not the model's choice
-                return plan.model_dump(), info
+            text = ((f"The character (saved identity): {character}\n\n" if character else "")
+                    + f"User request: {request or '(none: keep the reference image style, plain studio background)'}")
+            r, info = self._ask(GENERATION_PLAN_SYSTEM, [_image_part(identity_image), {"type": "text", "text": text}],
+                                GenerationPlan)
+            if r is not None:
+                return r.model_dump(), info
         else:
             info = {"engine": "rules"}
-        return self._rules_plan(user_prompt, mode, previous, feedback), info
-
-    @staticmethod
-    def _rules_plan(user_prompt: str, mode: str, previous: dict | None, feedback: str | None) -> dict:
-        if previous and feedback:
-            p = dict(previous)
-            for k in ("character_description", "identity_prompt", "pose_description", "generation_prompt"):
-                if p.get(k):
-                    p[k] = f"{p[k]} Adjustment: {feedback}"
-            p["notes"] = (p.get("notes", "") + f" | adjusted by rules: '{feedback}'").strip(" |")
-            return p
-        bg = "plain light-grey studio background"
-        return Plan(
-            title=user_prompt[:60],
-            style="as described in the request",
-            character_description=user_prompt,
-            identity_mode=mode,
-            identity_prompt=(f"Full-body front view of {user_prompt}. Standing straight, arms relaxed at the sides, "
-                             f"neutral expression, looking at the camera, {bg}, even soft lighting.")
-            if mode == "generated" else "",
-            pose_description=user_prompt,
-            generation_prompt=(f"The person in the reference image: {user_prompt}. Keep the face, hair, body and "
-                               f"outfit identical to the reference. Full body in frame, {bg}."),
-            notes="Rule-based plan (no LLM): the same request text is used for character and pose.",
-        ).model_dump()
+        setting = request.strip().rstrip(".") if request.strip() else "plain light-grey studio background"
+        return {"title": (request or character or "generate")[:60], "style": "",
+                "generation_prompt": f"The person in the reference image, {setting}. Keep the face, hair, body and "
+                                     f"outfit identical to the reference. Full body in frame."}, info
 
     # ---- adjust the identity: the character change must reach the generation prompt too ----------
-    def build_character(self, history: list[dict], generation_prompt: str, image: bytes | None = None,
-                        current: dict | None = None, fallback: dict | None = None) -> tuple[dict, dict]:
-        """The character sheet, rebuilt from the whole history (later entries win), plus the generation prompt made
-        to match it. `image`: the identity image as it looks now (reference mode), for what the history leaves open.
-        `current`: the sheet built from the history without its newest entry, to keep its wording stable.
-        `fallback`: {"description", "style"} for the rules engine. Returns ({character, generation_prompt, new_seed,
-        rationale}, info)."""
+    def build_character(self, history: list[dict], image: bytes | None = None, current: dict | None = None,
+                        title: str | None = None, fallback: dict | None = None) -> tuple[dict, dict]:
+        """The character sheet, rebuilt from the whole history (later entries win). `image`: the identity image as
+        it looks now (reference mode), for what the history leaves open. `current`: the sheet built from the history
+        without its newest entry, to keep its wording stable. `title`: the character's title so far; rewritten when the
+        sheet no longer fits it (a girl adjusted into a middle-aged man gets a new title). `fallback`: {"description", "style"} for the rules
+        engine. Returns ({character, title, new_seed, rationale}, info)."""
         lines = "\n".join(f"{i + 1}. [{h.get('source')}] {h.get('text')}" for i, h in enumerate(history) if h.get("text"))
         if self.engine == "local":
-            text = (f"History, oldest first:\n{lines}\n\n"
+            text = (f"History, oldest first:\n{lines or '(empty: the character is the person in the image)'}\n\n"
                     + (f"Character sheet before the newest entry (keep its wording for everything the newest entry "
                        f"doesn't change):\n{json.dumps(current, ensure_ascii=False)}\n\n" if current else "")
                     + ("The image above shows the person as they look now. The history describes what the user WANTS "
@@ -396,9 +351,9 @@ class Agent:
                        "what the image shows (if the history asks for a raincoat, the outfit is the raincoat, not the "
                        "image's clothes). Use the image only for details the history never mentions, such as the face, "
                        "skin, or the hair and clothes when the history says nothing about them.\n\n" if image else "")
-                    + f"Current generation prompt (the same character in the target pose, used by a later step):\n"
-                    f"{generation_prompt}\n\nWrite the sheet under the key \"character\", and rewrite the generation "
-                    f"prompt so its character and its style (e.g. 'in anime cel illustration style') match the sheet.")
+                    + (f"Current title: {title}\nKeep it if it still fits the new sheet; rewrite it if the sheet "
+                       f"changed something the title names or implies (sex, age, style, outfit...).\n\n" if title else "")
+                    + "Write the sheet under the key \"character\".")
             content = ([_image_part(image)] if image else []) + [{"type": "text", "text": text}]
             b, info = self._ask(CHARACTER_SYSTEM, content, CharacterBuild)
             if b is not None:
@@ -414,19 +369,18 @@ class Agent:
                  **({"adjustments (latest wins)": "; ".join(adjusts)} if adjusts else {})}
         wants_new = bool(adjusts) and any(w in adjusts[-1].lower()
                                           for w in ("different", "another", "variation", "new seed", "reroll"))
+        first = next((h["text"] for h in history if h.get("text")), "")
         return {"character": sheet, "new_seed": wants_new, "rationale": "rules: adjustments listed in the sheet",
-                "generation_prompt": f"{generation_prompt} {adjusts[-1]}".strip() if adjusts else generation_prompt}, info
+                "title": title or first[:60]}, info
 
-    def revise_reference_identity(self, generation_prompt: str, feedback: str, image: bytes | None = None,
+    def revise_reference_identity(self, feedback: str, image: bytes | None = None,
                                   character: str | None = None, style: str | None = None,
                                   first: bool = False) -> tuple[dict, dict]:
         """Identity from an uploaded reference: turn reviewer feedback into an image-edit instruction for the
-        current identity image, and apply the same change to the generation prompt, the character description and
-        the style. `first`: the "feedback" is the request itself (first attempt), so `character` is the request."""
+        current identity image, and apply the same change to the character description and the style. `first`: the "feedback" is the request itself (first attempt), so `character` is the request."""
         if self.engine == "local":
             text = (f"The character's identity comes from a reference image the user uploaded"
                     f"{' (shown above)' if image else ''}. The reviewer wants it changed.\n\n"
-                    f"Generation prompt (the same character in the target pose):\n{generation_prompt}\n\n"
                     + ((f"The requested character (from the user's request):\n{character}\n\n" if first else
                         f"The character as currently described (the original request plus earlier adjustments; the "
                         f"feedback below wins wherever they conflict):\n{character}\n\n") if character else "")
@@ -434,13 +388,11 @@ class Agent:
                     + f"Reviewer feedback on the identity image:\n{feedback}\n\n"
                     f"Write edit_instruction for an image-editing model that edits the identity image: only the "
                     f"requested appearance change (clothing, hair, accessories, colours, age, expression...), "
-                    f"nothing about pose or background. Apply the same change to the character in the "
-                    f"generation prompt, the character description and the style, keeping the pose unchanged. If the "
-                    f"feedback refers to the request, the prompt "
-                    f"or the description, the change is every visible difference between the image and the "
+                    f"nothing about pose or background. Apply the same change to the character "
+                    f"description and the style. If the feedback refers to the request or the description, the "
+                    f"change is every visible difference between the image and the "
                     f"requested character. If the feedback only says which person or which crop to use "
-                    f"(left/right/center person, face only, whole image), leave edit_instruction empty and the "
-                    f"generation prompt unchanged.")
+                    f"(left/right/center person, face only, whole image), leave edit_instruction empty.")
             content = ([_image_part(image)] if image else []) + [{"type": "text", "text": text}]
             rev, info = self._ask(REVISE_SYSTEM, content, ReferenceIdentityRevision)
             if rev is not None:
@@ -453,7 +405,6 @@ class Agent:
                           and len(fb.split()) <= 6)
         wants_new = any(w in fb for w in ("different", "another", "variation", "new seed", "reroll"))
         return {"edit_instruction": "" if selection_only else feedback.strip(),
-                "generation_prompt": generation_prompt if selection_only else f"{generation_prompt} {feedback}".strip(),
                 "character_description": (character or "") if selection_only or first
                 else f"{character or ''} {feedback}".strip(),
                 "style": style or "",
@@ -613,11 +564,12 @@ class Agent:
         return instruction
 
     # ---- adjust a generation step ---------------------------------------------------------------
-    def revise_prompt(self, step: str, prompt: str, feedback: str, plan: dict | None) -> tuple[dict, dict]:
-        """Returns ({'prompt', 'new_seed', 'rationale'}, info)."""
+    def revise_prompt(self, step: str, prompt: str, feedback: str, character: dict | None) -> tuple[dict, dict]:
+        """Returns ({'prompt', 'new_seed', 'rationale'}, info). `character`: {"description", "style"} for context."""
         if self.engine == "local":
+            about = "\n".join(f"{k}: {v}" for k, v in (character or {}).items() if k in ("description", "style") and v)
             text = (f"Step: {step}\n\nCurrent prompt:\n{prompt}\n\nReviewer feedback:\n{feedback}"
-                    + (f"\n\nApproved plan for context:\n{plan}" if plan else ""))
+                    + (f"\n\nThe character, for context:\n{about}" if about else ""))
             rev, info = self._ask(REVISE_SYSTEM, [{"type": "text", "text": text}], GenerationRevision)
             if rev is not None:
                 return rev.model_dump(), info

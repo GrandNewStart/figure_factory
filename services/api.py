@@ -8,14 +8,15 @@ Run:  .venv/bin/python -m services.api        (binds to the Tailscale IP, see co
 """
 from __future__ import annotations
 
+import hmac
 import logging
 import time
 import uuid
 from typing import Literal
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from common import config, gpu
@@ -47,6 +48,23 @@ if flux2_stage.PATH.exists():   # EXPERIMENTAL (pose bake-off, 2026-12-02): only
         mm.register(spec)
 
 app = FastAPI(title="figure_factory GPU service", version="0.1.0")
+
+
+def _token_ok(request: Request) -> bool | None:
+    """None = no token sent; else whether it matches FF_API_TOKEN."""
+    auth = request.headers.get("authorization", "")
+    if not auth:
+        return None
+    sent = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    return bool(config.API_TOKEN) and hmac.compare_digest(sent.encode(), config.API_TOKEN.encode())
+
+
+@app.middleware("http")
+async def require_token(request: Request, call_next):
+    """With FF_API_TOKEN set, everything but /health needs the token (/health tells a console whether its token fits)."""
+    if config.API_TOKEN and request.url.path != "/health" and _token_ok(request) is not True:
+        return JSONResponse({"detail": "missing or wrong FF_API_TOKEN"}, status_code=401)
+    return await call_next(request)
 
 
 # ---- schemas -------------------------------------------------------------------------------------
@@ -112,9 +130,11 @@ class GenerateResponse(BaseModel):
 
 # ---- endpoints -----------------------------------------------------------------------------------
 @app.get("/health")
-def health():
+def health(request: Request):
     return {
         "status": "ok",
+        # whether this service needs a token, and whether the caller's fits (None: none sent)
+        "auth": {"required": bool(config.API_TOKEN), "ok": _token_ok(request) if config.API_TOKEN else None},
         "uptime_s": round(time.time() - STARTED),
         "busy": mm.current_job,
         "queue_depth": mm.queue_depth,

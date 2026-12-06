@@ -16,7 +16,7 @@ Measured on the RTX 5060 Ti 16 GB with Turbo unless noted.
 | Refine visibility check (LLM load + model swap) | +20–30 s per refine                 | —         |
 | Matte (BiRefNet 2048)                           | ~3 s                                | ~1 GB     |
 | DWPose extraction                               | ~0.04 s (after warm-up)             | ~1 GB     |
-| Plan (LLM, non-thinking)                        | 20–26 s                             | 10.7 GB   |
+| Generate prompt (LLM, non-thinking)             | 5–6 s (the old general plan: 20–26 s) | 10.7 GB   |
 | Model swaps (LLM ⇄ image engine)                | 13–17 s each way                    | —         |
 | First call after service start                  | +~40 s (text encoder + engine load) | —         |
 

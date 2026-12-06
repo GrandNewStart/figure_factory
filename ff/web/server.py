@@ -98,7 +98,7 @@ def _request_view(req: Request) -> dict:
         try:
             from ..steps import Context
             ctx = Context(req, orc.agent, chain=orc.chain(req, cur["parent_seq"]))
-            cur["adjustable"] = STEPS[cur["step"]].adjustable(ctx)
+            cur["adjustable"] = STEPS[cur["step"]].adjustable(ctx) if cur["step"] in STEPS else False
         except Exception:
             cur["adjustable"] = True
         # the card's model row: shown for steps that generate; a reason when this attempt can't switch models
@@ -161,7 +161,7 @@ async def create_request(category: str = Form(...), prompt: str = Form(""), iden
                          pose_asset: str = Form(""), image_kind: str = Form(""), image_id: str = Form(""),
                          image_role: str = Form("image"), image_model: str = Form(""),
                          images: list[UploadFile] = File(default=[])):
-    """A new request of one category (identity / pose / generate / refine / matte); see Orchestrator.create_category."""
+    """A new request of one category (identity / pose / generate / refine / matte); see Orchestrator.create_request."""
     tmp = Path(tempfile.mkdtemp(prefix="ff_upload_"))
     try:
         def save(u: UploadFile) -> Path:
@@ -172,7 +172,7 @@ async def create_request(category: str = Form(...), prompt: str = Form(""), iden
         source = {"kind": image_kind.strip(), "id": image_id.strip(), "role": image_role.strip() or "image"} \
             if image_id.strip() else None
         try:
-            req = orc.create_category(category.strip().lower(), prompt, files, identity_asset.strip() or None,
+            req = orc.create_request(category.strip().lower(), prompt, files, identity_asset.strip() or None,
                                       pose_asset.strip() or None, source, image_model.strip() or None)
         except (ReviewError, FileNotFoundError, OSError) as e:
             raise HTTPException(422, str(e))

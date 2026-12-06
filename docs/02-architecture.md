@@ -1,36 +1,27 @@
 # 2. Architecture
 
 ```
-┌────────────────────────── Mac ──────────────────────────┐        ┌──────── Workstation (GPU) ─────────┐
-│  Review UI  (browser, http://127.0.0.1:8765)             │        │  ff-api  (FastAPI, <ff-ws-ip>:8000)│
-│    • review cards · history tree · 3D pose editor        │        │    stateless endpoints:            │
-│            ▲ decisions                                   │        │    /generate /pose/* /matte        │
-│  ff.web server ─► Orchestrator (state machine) ─ REST ───┼──────► │    /refine /identity/analyze       │
-│                     │  Agent (prompts, JSON checks)      │◄───────┼─   /llm/chat /health /models       │
-│                     ▼ writes                             │ images │  ModelManager                      │
-│  Workspace  workspace/requests/{id}/… (Mac only)          │ + meta │    VRAM budget · RAM floor · LRU   │
-│  CLI  (python -m ff)                                      │        │  Models: Qwen-Image-2.1, ControlNet│
-└──────────────────────────────────────────────────────────┘        │    DWPose, BiRefNet, Qwen3.5-9B     │
-                                                                    └────────────────────────────────────┘
-                         connection: Tailscale (private network); SSH alias `ff-ws`
+┌──────────────────────── Console ────────────────────────┐          ┌────────────── GPU service ──────────────┐
+│  Web UI (:8765) · review cards · history · 3D editor    │          │  ff-api (FastAPI, :8000), stateless     │
+│        ▲ decisions                                      │   REST   │    /generate /inpaint /refine /matte    │
+│  ff.web ─► Orchestrator (state machine) ────────────────┼─────────►│    /pose/* /identity/analyze            │
+│              │  Agent (prompts, JSON validation)        │◄─────────┼─   /llm/chat /body/* /health /models    │
+│              ▼ writes                                   │  images  │  ModelManager: VRAM budget, RAM floor   │
+│  Workspace: workspace/requests/{id}/…, library          │  + meta  │  Qwen-Image-2.1, ControlNet, FLUX.2,    │
+│  CLI (python -m ff)                                     │          │  DWPose, BiRefNet, Qwen3.5-9B           │
+└─────────────────────────────────────────────────────────┘          └─────────────────────────────────────────┘
+                                                                         … any number of GPU services (§7.6)
 ```
 
-A second workstation, **ff-ws2** (Windows + WSL Ubuntu, <ff-ws2-ip>:8000), runs the same service and models; the
-console spreads work over both (§7.6).
-
-**Since 2026-12-02 the console and the workspace run on ff-ws, not the Mac** (owner requirement). The
-diagram's "Mac" box is now the `ff-web` service on ff-ws: the review server, orchestrator, agent prompts and
-`workspace/` live in `~/Desktop/vision_factory/` there, next to the GPU service. Any browser on the tailnet opens it
-at **http://<ff-ws-ip>:8765** (the Mac, the phone). The GPU services stay stateless; only the console holds data.
-The Mac keeps the source copy that is edited and deployed (§9) — since 2026-12-04 the single git repository of
-console and GPU service (figure_factory; the workstations keep their two runtime folders, filled by `tools/deploy_ws.sh`) — plus the old workspace as a backup snapshot taken at
-the move (not used any more: never start the Mac console against it).
-
-- **Workstation: stateless compute.** Each call carries its inputs (prompt, parameters, base64
-  images) and returns outputs (base64 images + metadata). Nothing request-specific is stored. Only
-  model weights stay loaded between calls.
-- **Console (on ff-ws since 2026-12-02): state and decisions.** The orchestrator runs each request as a sequence of steps, writes
-  every input, output and decision to the workspace, and stops for review after each step.
-- **Agent.** Writes the plan, revises prompts from feedback, and reads reference images. It runs as
-  **Qwen3.5-9B on the workstation** via `/llm/chat`. Prompts and JSON validation live on the Mac
-  (`ff/agent.py`). It never approves anything.
+- **Console: state and decisions.** The orchestrator runs each request as a sequence of steps, writes every input,
+  output and decision to the workspace, and stops for review after each step. Only the console holds data.
+- **GPU service: stateless compute.** Each call carries its inputs (prompt, parameters, base64 images) and returns
+  outputs (base64 images + metadata). Nothing request-specific is stored; only model weights stay loaded between
+  calls.
+- **Agent.** Builds the character sheet, writes the generate prompt, revises prompts from feedback and reads reference images. The model (Qwen3.5-9B) runs on
+  a GPU service via `/llm/chat`; its prompts and JSON validation live in the console (`ff/agent.py`). It never
+  approves anything.
+- **Deployment.** The two sides talk only over HTTP, so they can share one machine or run on different ones. One
+  console can use any number of GPU services (`FF_API_URLS`) and routes each call to the least busy one that can take
+  it (§7.6). A GPU service reachable over a network can require a shared token (`FF_API_TOKEN`, §7.7).
+  `tools/setup.sh --role all|gpu|console` sets up each machine (README, "Choose a layout").

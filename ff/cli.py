@@ -56,8 +56,7 @@ def show_entry(req: Request, e: dict, open_images: bool = True) -> None:
         print(_wrap("ERROR", e["error"]))
     if e["step"] == "plan" and out.get("data"):
         p = out["data"]
-        for k in ("title", "style", "identity_mode", "character_description", "identity_prompt",
-                  "pose_description", "generation_prompt", "notes"):
+        for k in ("title", "style", "character_description", "pose_description", "generation_prompt"):
             if p.get(k):
                 print(_wrap(k, str(p[k])))
     elif inp.get("prompt"):
@@ -195,7 +194,7 @@ def _main(argv: list[str] | None = None) -> None:
                 kind, _, rest = a.image.partition(":")
                 iid, _, role = rest.partition(":")
                 src = {"kind": kind, "id": iid, "role": role or "image"}
-            req = orc.create_category(a.category, a.prompt, a.ref, a.identity_asset, a.pose_asset, src)
+            req = orc.create_request(a.category, a.prompt, a.ref, a.identity_asset, a.pose_asset, src)
             print(f"created {a.category} request {req.id}")
             orc.begin(req)
             return session(orc, req) if a.cmd == "session" else show_status(req)

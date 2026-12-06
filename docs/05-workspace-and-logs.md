@@ -15,7 +15,7 @@ workspace/
   requests/                         every request, one folder each
     {request_id}/                   e.g. 20261128-234207-c9c6f8
       intermediates/{uuid}.{png|jpg|json} every image, skeleton, plan, 3D pose — never overwritten
-      logs/NNNN_{step}.json               one file per attempt (0001_input, 0002_plan, …)
+      logs/NNNN_{step}.json               one file per attempt (0001_input, 0002_identity, …)
       final.png                           RGBA result (present only while the request is completed)
       summary.json
 ```
@@ -49,7 +49,7 @@ reuse) carry `request_id` and are linked, not copied.
 | Role                                                                        | Produced by                                                          |
 | --------------------------------------------------------------------------- | -------------------------------------------------------------------- |
 | `identity_upload`, `pose_upload`, `depth_upload`                            | user inputs                                                          |
-| `plan`                                                                      | plan                                                                 |
+| `plan`                                                                      | a generate request's source log (§3.3.1)                               |
 | `identity_ref`                                                              | identity                                                             |
 | `identity_pre_edit`                                                         | identity (reference mode: the crop before the first appearance edit) |
 | `pose_source`, `pose_overlay`, `control`, `pose`, `pose3d`, `depth_control` | pose                                                                 |

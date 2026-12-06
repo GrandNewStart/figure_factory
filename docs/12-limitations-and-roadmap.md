@@ -5,7 +5,7 @@
 - Only Turbo is used; a final high-quality pass with the 40-step base model is not wired into the pipeline.
 - Advisory checks lack face similarity (needs an ArcFace-type model) and a VLM critique.
 - 2D-skeleton editor (`pose3d.js`): fingers and facial expressions can't be posed; no learned 3D lifting from photos. The 3D scene editor (§8.5) poses fingers but not yet facial expressions. Only elbows, knees and the jaw have joint limits (operations), and the body has no collision: hands placed with `reach` can sink slightly into the body.
-- The scene step needs an open review page to render (§3.3′); the CLI can't run it.
+- The scene step needs an open review page to render (§3.2); the CLI can't run it.
 - Depth control doesn't improve results (§11.4).
 - LLM speed ~5–14 tokens/s: the `causal_conv1d` fast kernel is missing; installing it via the `kernels` package (prebuilt binaries) awaits the owner's approval.
 - The workstation API has no authentication beyond the private Tailscale network.
@@ -36,7 +36,7 @@ that shot, conditioned on exact maps from the render: skeleton, depth, normals a
   DWPose reads open hands well (≈0.05) and fists or hands seen from behind poorly (≈0.14). In those cases
   the exported hand is the exact one, and the error is DWPose's.
 
-- Phase 2 is done: the scene step (§3.3′). Gate: one request end to end through scene → generate with
+- Phase 2 is done: the scene step (§3.2). Gate: one request end to end through scene → generate with
   strategy A. On 2026-11-30, "waving with her right hand, left hand on her hip" (test workspace):
   - The first operation set raised both arms with the forearms pointing at the camera. The render check
     flagged it ("the left hand is not placed on the hip"). That led to the direction-based `arm` / `leg`
@@ -49,12 +49,12 @@ that shot, conditioned on exact maps from the render: skeleton, depth, normals a
   - Edit in 3D with the editor's text box ("turn her head to look at her raised hand, ¾ view") saved a new
     attempt that kept the history of text changes.
 - Text-to-pose stays on the LLM operations, revisited on 2026-12-01: the correction loop and the pose recipes took the
-  15-pose test from 7 to 14 correct by eye (§3.3′), without a new model.
+  15-pose test from 7 to 14 correct by eye (§3.2), without a new model.
 - Phase 3 (a dedicated text-to-pose model) was skipped on 2026-11-30. HY-Motion 1.0 needs 24–26 GB of VRAM, ships
   pickled weights, and its licence excludes the EU, UK and South Korea. PoseScript is old (Python 3.7), needs SMPL-H
   and GloVe, and is likely weaker than the LLM operations.
 - Phase 4 is done: §11.7. The default is A+N. B ("closer to the 3D body") stays available, with a leftover warning.
-- Phase 5 is done: refine uses the scene's visibility (§3.5). Matte compares the cutout with the scene's body
+- Phase 5 is done: refine uses the scene's visibility (§3.4). Matte compares the cutout with the scene's body
   silhouette: the overlap is shown, and below 50% it warns about a missing limb or leftover background, when the
   image followed the scene. The 3D-scene plan is complete.
 

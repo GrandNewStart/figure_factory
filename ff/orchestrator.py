@@ -56,68 +56,12 @@ class Orchestrator:
     def pipeline(req: Request) -> list[str]:
         return req.summary.get("pipeline") or list(config.PIPELINE)
 
-    def start(self, prompt: str, identity_files: list = (), reuse: str | None = None,
-              pose_files: list = (), pose_source: str = "2d", identity_asset: str | None = None,
-              pose_asset: str | None = None) -> Request:
-        req = self.create(prompt, identity_files, reuse, pose_files, pose_source, identity_asset, pose_asset)
-        self.run_step(req, "plan", parent_seq=1)
-        return req
-
-    def create(self, prompt: str, identity_files: list = (), reuse: str | None = None,
-               pose_files: list = (), pose_source: str = "2d", identity_asset: str | None = None,
-               pose_asset: str | None = None) -> Request:
-        """Create the request and its input log (fast). The plan step is run separately.
-        pose_source "3d": the pose comes from the 3D scene step instead of a 2D skeleton.
-        identity_asset / pose_asset: ids of saved global assets (identities/, poses/) to start from."""
-        if pose_source not in ("2d", "3d"):
-            raise ReviewError(f"pose_source must be 2d or 3d, not {pose_source!r}")
-        if pose_source == "3d" and pose_files:
-            raise ReviewError("a pose photo is copied as a 2D skeleton; use the 2D pose source with a photo")
-        if pose_files and pose_asset:
-            raise ReviewError("choose either a pose photo or a saved pose, not both")
-        if identity_asset and (identity_files or reuse):
-            raise ReviewError("choose either identity images or a saved identity, not both")
-        assets = Assets()
-        try:  # validate before anything is written
-            id_rec = assets.get("identity", identity_asset) if identity_asset else None
-            pose_rec = assets.get("pose", pose_asset) if pose_asset else None
-        except AssetError as e:
-            raise ReviewError(str(e))
-        if pose_rec and pose_source == "3d" and pose_rec.get("pose_kind") != "scene":
-            raise ReviewError("that saved pose is a 2D skeleton; a 3D-scene request needs a saved 3D scene")
-        req = Request.create(prompt, pipeline=config.pipeline_for(pose_source))
-        uploads = [req.ingest_file(p, kind="image", role="identity_upload") for p in identity_files]
-        pose_uploads = [req.ingest_file(p, kind="image", role="pose_upload") for p in pose_files]
-        reuse_link = self._resolve_reuse(reuse) if reuse else None
-        id_use = pose_use = None
-        if id_rec:
-            got = assets.import_into(req, "identity", identity_asset)
-            id_use = self._identity_asset_inputs(got)
-            reuse_link = id_use["artifacts"][0]   # the plan sees it like a reused identity
-        if pose_rec:
-            pose_use = self._pose_asset_inputs(assets.import_into(req, "pose", pose_asset))
-        ts = now()
-        req.write_log({
-            "seq": 1, "step": "input", "attempt": 1, "parent_seq": None, "derivation": "fresh",
-            "started_at": ts, "finished_at": ts, "status": "recorded",
-            "inputs": {"prompt": prompt, "identity_uploads": uploads, "reuse_identity": reuse_link,
-                       "pose_uploads": pose_uploads, "pose_source": pose_source,
-                       "identity_asset": id_use, "pose_asset": pose_use},
-            "service": None, "agent": None,
-            "outputs": {"artifacts": uploads + pose_uploads
-                        + (id_use["artifacts"] if id_use else []) + (list(pose_use["artifacts"].values()) if pose_use else []),
-                        "data": None}, "advisory": {}, "gpu_seconds": 0.0, "error": None,
-            "review": {"decision": "accept", "feedback": None, "reviewer": "system", "at": ts,
-                       "note": "request inputs are recorded, not reviewed"},
-        })
-        req.update_summary(accepted_chain=[1])
-        return req
-
     # ---- request categories (2026-12-01, docs §3.0): one reviewed step per request ---------------------------------
-    def create_category(self, category: str, prompt: str = "", files: list = (), identity_asset: str | None = None,
-                        pose_asset: str | None = None, image_source: dict | None = None,
-                        image_model: str | None = None) -> Request:
-        """Validate the sources and record them (fast); `begin` then runs the step. Sources:
+    def create_request(self, category: str, prompt: str = "", files: list = (), identity_asset: str | None = None,
+                       pose_asset: str | None = None, image_source: dict | None = None,
+                       image_model: str | None = None) -> Request:
+        """A new request of the given category (chosen by the user): validate its sources and record them as the
+        input log (fast); `begin` then runs the step. Sources:
           identity  prompt and/or reference images (from disk, or a saved identity's image)
           pose      prompt and/or a saved 3D scene to edit (neither: a neutral body to pose by hand)
           generate  a saved identity + a saved pose (required), prompt optional (setting, style)
@@ -210,29 +154,16 @@ class Orchestrator:
         cat, prompt, parent = inp["category"], inp.get("prompt") or "", 1
         try:
             if cat == "identity":
-                refs = inp["identity_uploads"]
-                images = [req.path_of(a).read_bytes() for a in refs]
-                plan, info = self.agent.make_plan(
-                    (prompt or "Keep this character exactly as in the image.") +
-                    "\n(This request only builds the character: a neutral full-body identity; no target pose.)",
-                    images, "reference" if images else "generated")
-                plan["pose_description"] = "standing upright, arms relaxed at the sides"
-                pa = req.add_artifact(plan, kind="plan", source="agent", role="plan")
-                parent = self._source_log(req, "plan", parent, {"user_prompt": prompt}, [pa], plan, info)
+                pass   # the identity step reads the request (text, uploads) itself: no source to record
             elif cat == "pose":
                 pa = inp.get("pose_asset") or {}
-                plan = {"title": prompt[:60] or pa.get("label") or "pose", "style": "", "pose_description": prompt or None,
-                        "character_description": "", "generation_prompt": "", "identity_mode": "generated",
-                        "identity_prompt": "", "notes": ""}
+                plan = {"title": prompt[:60] or pa.get("label") or "pose", "pose_description": prompt or None}
                 parent = self._source_log(req, "plan", parent, {"user_prompt": prompt}, [], plan)
-            elif cat == "generate":
+            elif cat == "generate":   # the one LLM call it needs: the prompt for this identity + pose (docs §3.3.1)
                 ida, pa = inp["identity_asset"], inp["pose_asset"]
                 ident = req.path_of(ida["artifacts"][0]).read_bytes()
-                text = ((prompt or "The character on a plain light-grey studio background, photorealistic studio photo.")
-                        + f"\n(The character comes from a saved identity: {ida.get('description') or ida.get('label')}. "
-                          f"The pose comes from a saved pose: {pa.get('label') or 'see the skeleton'}; it is applied "
-                          f"by a skeleton, so describe the pose only briefly.)")
-                plan, info = self.agent.make_plan(text, [ident], "reuse")
+                plan, info = self.agent.generation_plan(prompt, ident, ida.get("description") or ida.get("label"))
+                plan["character_description"] = ida.get("description") or ""
                 art = req.add_artifact(plan, kind="plan", source="agent", role="plan")
                 parent = self._source_log(req, "plan", parent, {"user_prompt": prompt}, [art], plan, info)
                 views = list((ida.get("views") or {}).values())
@@ -298,20 +229,9 @@ class Orchestrator:
         return {"asset_id": got["id"], "pose_kind": rec.get("pose_kind"), "pose": rec["pose"], "scene": rec.get("scene"),
                 "label": rec.get("label"), "artifacts": arts}
 
-    def _resolve_reuse(self, spec: str) -> dict:
-        """'REQUEST_ID' (its accepted identity) or 'REQUEST_ID:UUID'."""
-        rid, _, uid = spec.partition(":")
-        other = Request(rid)
-        for e in other.logs():
-            if e["step"] == "identity" and (e.get("review") or {}).get("decision") == "accept":
-                for a in e["outputs"]["artifacts"]:
-                    if a.get("role") == "identity_ref" and (not uid or a["uuid"] == uid):
-                        return {**a, "request_id": a.get("request_id", rid)}
-        raise ReviewError(f"no accepted identity artifact {uid or ''} in request {rid}")
-
     def run_step(self, req: Request, name: str, *, parent_seq: int, previous: dict | None = None,
                  feedback: str | None = None, inputs: dict | None = None, derivation: str | None = None) -> dict:
-        step = STEPS[name]
+        step = self._step(name)
         ctx = Context(req, self.agent, chain=self.chain(req, parent_seq), previous=previous, feedback=feedback)
         seq = req.next_seq()
         attempt = 1 + sum(1 for e in req.logs() if e["step"] == name)
@@ -342,6 +262,12 @@ class Orchestrator:
                            gpu_seconds_total=round(s["gpu_seconds_total"] + out.gpu_seconds, 2))
         return entry
 
+    @staticmethod
+    def _step(name: str):
+        if name not in STEPS:   # e.g. "plan" of the old all-in-one requests (removed 2026-12-06)
+            raise ReviewError(f"the '{name}' step no longer exists; start a new request instead")
+        return STEPS[name]
+
     # ---- review decisions ----------------------------------------------------------------------
     def _current(self, req: Request) -> dict:
         s = req.summary
@@ -352,7 +278,7 @@ class Orchestrator:
     def decide(self, req: Request, decision: str, feedback: str | None = None, reviewer: str = "user") -> dict | None:
         """Apply accept / reject / adjust to the attempt awaiting review. Returns the next log (if any)."""
         entry = self._current(req)
-        step = STEPS[entry["step"]]
+        step = self._step(entry["step"])
         if decision == "accept" and entry["status"] == "failed":
             raise ReviewError("a failed attempt can't be accepted: adjust, redo or reject it")
         if decision == "adjust":
@@ -512,7 +438,7 @@ class Orchestrator:
             "The character is now a different person, shown in the reference image"
             + (f" ({use['description']})" if use.get("description") else "")
             + ". Replace the description of the person's appearance (face, hair, body, outfit) with that; keep the "
-              "pose, framing, background and style exactly.", plan)
+              "framing, background and style exactly.", {"style": plan.get("style")})
         return rev["prompt"] if info.get("engine") == "local" else prompt
 
     def inpaint(self, req: Request, mask_png: bytes, instruction: str, method: str | None = None,
@@ -560,15 +486,6 @@ class Orchestrator:
 
         if inputs["inpaint"]["method"] == "inpaint":   # masked generation wants a description, not an instruction
             inputs["inpaint"]["text"] = self.agent.area_description(instruction)
-        if entry["step"] == "identity":   # what the identity shows is what generate uses: same change in the prompt
-            plan = self.chain(req, entry["parent_seq"]).get("plan", {}).get("outputs", {}).get("data") or {}
-            gen = prev.get("generation_prompt") or plan.get("generation_prompt")
-            if gen:
-                rev, info = self.agent.revise_prompt(
-                    "generate", gen, f"Apply this change to the character's appearance: {instruction}. Keep the pose, "
-                                     f"framing, background and style exactly.", plan)
-                if info.get("engine") == "local":
-                    inputs["generation_prompt"] = rev["prompt"]
         return self.run_step(req, entry["step"], parent_seq=entry["seq"], previous=entry, inputs=inputs,
                              derivation="inpaint")
 
@@ -740,13 +657,17 @@ class Orchestrator:
         target = req.log(to_seq)
         if to_seq not in s["accepted_chain"]:
             raise ReviewError(f"#{to_seq} is not on the accepted chain {s['accepted_chain']}")
-        nxt = "plan" if target["step"] == "input" else None
-        if nxt is None:
-            pipeline = self.pipeline(req)
+        pipeline = self.pipeline(req)
+        if target["step"] in pipeline:
             idx = pipeline.index(target["step"])
             if idx + 1 >= len(pipeline):
                 raise ReviewError(f"#{to_seq} is the last step; nothing after it to redo")
             nxt = pipeline[idx + 1]
+        elif s.get("category"):   # the input or a source: the request's step runs again on all its sources
+            nxt = pipeline[0]
+            to_seq = max(q for q in s["accepted_chain"] if req.log(q)["step"] not in pipeline)
+        else:
+            raise ReviewError(f"#{to_seq} is a step that no longer exists; start a new request instead")
         if s["status"] == "awaiting_review":
             req.set_review(s["current_seq"], {"decision": "abandoned", "feedback": None, "reviewer": reviewer,
                                               "at": now(), "note": f"undo to #{to_seq}"})

@@ -7,7 +7,7 @@
 **A light-weight agentic system that consistently generates human figures in instructed poses.**
 It targets a 16 GB VRAM system: if you own a GPU that has only 16 GB, that's enough.
 
-You describe a character and a pose. A local agent turns that into a plan; image models create the character, put
+You describe a character and a pose. A local agent turns that into prompts; image models create the character, put
 it into the pose, fix faces and hands, and cut it out. A person reviews every step in a web console (accept,
 adjust in plain words, redo, edit an area, go back), so the same character stays consistent across many poses.
 Everything runs on your own hardware: no cloud APIs.
@@ -70,7 +70,7 @@ Finally, remove the background and get the cropped-out PNG file of your figure. 
 ## It Also Supports...
 
 - **Area edits:** paint a region and say what it should become; only that region changes.
-- **Agent:** a local vision-language model (Qwen3.5-9B) writes the plan, revises prompts from feedback, describes
+- **Agent:** a local vision-language model (Qwen3.5-9B) writes the prompts, revises them from feedback, describes
   poses and checks renders. Every decision and image is logged; nothing is overwritten.
 - **Model choice:** every generation can run on Qwen-Image-2.1 Turbo, Qwen-Image-2.1 (40 steps) or FLUX.2 klein 9B,
   per request or per attempt, to compare results side by side.
@@ -126,6 +126,21 @@ git clone https://github.com/<you>/figure_factory.git ~/figure_factory
 cd ~/figure_factory
 ```
 
+**Choose a layout.** The console and the GPU service talk only over HTTP, so they can share one machine or run on
+different ones. `tools/setup.sh` sets up one role per machine: it creates `.venv` with only that role's packages,
+writes that role's settings to `~/.config/figure_factory.env`, installs only that role's systemd unit, and (for a
+console) checks that the GPU services answer. It never downloads model weights or runs `sudo`.
+
+| Layout                     | On each machine                                                                                                                                                                 |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One machine                | `tools/setup.sh --role all`                                                                                                                                                     |
+| Console and GPU apart      | GPU box: `tools/setup.sh --role gpu --listen <its LAN/VPN IP> --token new` (prints a token)<br>console: `tools/setup.sh --role console --gpu ws1=http://<GPU IP>:8000 --token <token>` |
+| One console, several GPUs  | each GPU box: `--role gpu --listen <its IP> --token <same token>`<br>console: `--role console --gpu ws1=http://…:8000,ws2=http://…:8000 --token <token>`                         |
+
+The console needs no GPU and runs on any OS with Python 3.12+ (without systemd, the script prints the start command).
+`--token` sets `FF_API_TOKEN` on both sides: the GPU service then refuses calls without it. Use it whenever the
+service listens on a network address. Options: `tools/setup.sh --help`. The steps below are the same thing by hand.
+
 ### 2. GPU service
 
 ```bash
@@ -151,8 +166,9 @@ Start it:
 
 ```bash
 .venv/bin/python -m services.api                       # listens on 127.0.0.1:8000
-FF_HOST=0.0.0.0 .venv/bin/python -m services.api       # reachable from other machines (no authentication:
-                                                       # use a private network or a VPN such as Tailscale)
+FF_HOST=0.0.0.0 .venv/bin/python -m services.api       # reachable from other machines: set FF_API_TOKEN too
+                                                       # (here and on the console), and prefer a private
+                                                       # network or a VPN such as Tailscale
 curl http://127.0.0.1:8000/health
 ```
 
@@ -211,6 +227,7 @@ go elsewhere when another service is free. Details: [docs §7.6](docs/07-gpu-ser
 | `FF_RAM_FLOOR_GB`            | GPU service    | `3.0`                   | system RAM that must stay free after any model load                                      |
 | `FF_TE_PIN`                  | GPU service    | `1`                     | `0` on WSL (it caps pinned memory): pin the text encoder layer by layer                  |
 | `FF_AVOID`                   | GPU service    | —                       | call kinds this host should get only when no other is free: `control`, `refine`, `flux2` |
+| `FF_API_TOKEN`               | both           | —                       | shared secret: a GPU service with it refuses calls without it (except `/health`); consoles send it to every service |
 | `FF_WEB_HOST`, `FF_WEB_PORT` | console        | `127.0.0.1`, `8765`     | listen address                                                                           |
 | `FF_API_URLS`                | console        | —                       | GPU services, `label=url,label=url,…` (any number)                                       |
 | `FF_HOST_AVOID`              | console        | —                       | the same as `FF_AVOID`, set from the console: `label=control+refine,…`                   |

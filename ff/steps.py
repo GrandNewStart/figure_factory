@@ -83,20 +83,21 @@ def _model(ctx: Context, prev_inputs: dict | None) -> str:
 
 
 def character(ctx: Context, inputs: dict | None = None) -> dict:
-    """The character as the identity step left it: {"description", "style"}. Starts as the plan's character
-    description and style; the reviewer's identity adjustments override them (kept in the identity inputs), so later
-    steps follow the adjusted character instead of the original request. `inputs`: an identity attempt's inputs
-    (default: the accepted identity on this branch)."""
+    """The character as the identity step left it: {"description", "style"}. Starts as the request's text (in a
+    generate request: the saved identity's description and the request's style); the reviewer's identity adjustments
+    override it (kept in the identity inputs), so later steps follow the adjusted character. `inputs`: an identity
+    attempt's inputs (default: the accepted identity on this branch)."""
     if inputs is None:
         inputs = (ctx.chain.get("identity") or {}).get("inputs") or {}
     c, plan = inputs.get("character") or {}, ctx.plan or {}
-    return {"description": c.get("description") or plan.get("character_description") or "",
+    request = ((ctx.chain.get("input") or {}).get("inputs") or {}).get("prompt") or ""
+    return {"description": c.get("description") or plan.get("character_description") or request,
             "style": c.get("style") or plan.get("style") or ""}
 
 
 # ---- character sheet (the identity image's prompt, as JSON) --------------------------------------------------------
 # The identity image's prompt is a JSON character sheet that the local LLM rebuilds from the whole history (request,
-# plan, every identity adjustment; later entries win), so adjustments can't leave contradictions behind (seen: "A
+# every identity adjustment; later entries win), so adjustments can't leave contradictions behind (seen: "A
 # photorealistic portrait ... Style: anime." drew a photo). Shot and background are fixed by code.
 IDENTITY_SHOT = {"shot": "full-body front view, standing upright, arms relaxed at the sides, neutral expression, "
                          "looking at the camera, the whole body in frame",
@@ -117,13 +118,11 @@ def sheet_character(sheet: dict) -> dict:
 
 def _history(ctx: Context, prev: dict | None) -> list[dict]:
     """The character's history as of the attempt being adjusted (a fresh one for a first attempt). Older logs
-    without one: request + plan + what the earlier attempts left (their prompt, or their image edits)."""
+    without one: the request + what the earlier attempts left (their prompt, or their image edits)."""
     if prev and prev.get("character_history"):
         return list(prev["character_history"])
-    plan, inp = ctx.plan or {}, (ctx.chain.get("input") or {}).get("inputs") or {}
+    inp = (ctx.chain.get("input") or {}).get("inputs") or {}
     h = [{"source": "request", "text": inp["prompt"]}] if inp.get("prompt") else []
-    h.append({"source": "plan", "text": " ".join(x for x in (plan.get("character_description"),
-                                                             f"Style: {plan['style']}." if plan.get("style") else "") if x)})
     if prev:
         if prev.get("mode") == "generated" and prev.get("prompt"):
             h.append({"source": "adjusted prompt", "text": prev["prompt"]})
@@ -133,7 +132,7 @@ def _history(ctx: Context, prev: dict | None) -> list[dict]:
 
 def _execute_inpaint(ctx: Context, inputs: dict, role: str, identity: bytes | None = None,
                      extra: dict | None = None) -> tuple[dict, StepOutput]:
-    """Area edit (docs §3.7): the workstation changes only the masked area of `inpaint.base`."""
+    """Area edit (docs §3.6): the workstation changes only the masked area of `inpaint.base`."""
     ip = inputs["inpaint"]
     r = client.inpaint(ctx.req.path_of(ip["base"]).read_bytes(), ctx.req.path_of(ip["mask"]).read_bytes(),
                        ip.get("text") or ip["instruction"], identity=identity, method=ip.get("method", "edit"),
@@ -149,67 +148,30 @@ def _execute_inpaint(ctx: Context, inputs: dict, role: str, identity: bytes | No
     return art, out
 
 
-# ---- 1. plan -------------------------------------------------------------------------------------
-class PlanStep(Step):
-    name = "plan"
+# ---- 2. identity ---------------------------------------------------------------------------------
+class IdentityStep(Step):
+    """The character of an identity request (docs §3.1): generated from the request's text, or from the uploaded
+    reference image(s). It runs only in identity requests; elsewhere the identity is a saved one (a source log)."""
+    name = "identity"
 
     def build_inputs(self, ctx: Context) -> dict:
         inp = ctx.accepted("input")["inputs"]
-        out = {"user_prompt": inp["prompt"], "identity_uploads": inp.get("identity_uploads", []),
-               "reuse_identity": inp.get("reuse_identity"), "has_pose_photo": bool(inp.get("pose_uploads"))}
-        if ctx.previous is not None:
-            out["previous_plan"] = ctx.previous["outputs"]["data"]
-            out["feedback"] = ctx.feedback
-        return out
-
-    def execute(self, ctx: Context, inputs: dict) -> StepOutput:
-        sources = list(inputs["identity_uploads"]) + ([inputs["reuse_identity"]] if inputs.get("reuse_identity") else [])
-        images = [ctx.req.path_of(a).read_bytes() for a in sources]
-        mode = "reference" if inputs["identity_uploads"] else "reuse" if inputs.get("reuse_identity") else "generated"
-        prompt = inputs["user_prompt"] + ("\n(The user also supplied a pose photo; the pose will be copied "
-                                          "from it, so pose_description should just summarise the pose.)"
-                                          if inputs.get("has_pose_photo") else "")
-        plan, info = ctx.agent.make_plan(prompt, images, mode, inputs.get("previous_plan"), inputs.get("feedback"))
-        art = ctx.req.add_artifact(plan, kind="plan", source="agent", role="plan")
-        return StepOutput(artifacts=[art], data=plan, agent=info,
-                          service={"endpoint": None, "host": "mac", "engine": info.get("engine")})
-
-
-# ---- 2. identity ---------------------------------------------------------------------------------
-class IdentityStep(Step):
-    name = "identity"
-
-    def adjustable(self, ctx: Context) -> bool:
-        return ctx.plan["identity_mode"] in ("generated", "reference")
-
-    def build_inputs(self, ctx: Context) -> dict:
-        plan, inp = ctx.plan, ctx.accepted("input")["inputs"]
-        mode = plan["identity_mode"]
-        if mode == "reference":
+        if inp.get("identity_uploads"):
             return self._reference_inputs(ctx, inp)
-        if mode == "reuse":
-            if inp.get("identity_asset"):   # a saved identity (identities/), copied into this request
-                a = inp["identity_asset"]
-                return {"mode": "asset", "asset_id": a["asset_id"], "artifacts": a["artifacts"],
-                        **({"views": a["views"]} if a.get("views") else {})}
-            return {"mode": mode, "artifacts": [inp["reuse_identity"]]}
         prev = ctx.previous["inputs"] if ctx.previous else None
-        gen_prompt = (prev or {}).get("generation_prompt") or plan["generation_prompt"]
         history, sheet, info, new_seed = _history(ctx, prev), (prev or {}).get("character_sheet"), None, False
+        title = (prev or {}).get("title")
         adjusting = prev is not None and bool(ctx.feedback)
         if adjusting:
             history.append({"source": "adjust", "text": ctx.feedback.strip()})
         if sheet is None or adjusting:   # rebuilt from the whole history, not patched: later entries win
-            b, info = ctx.agent.build_character(history, gen_prompt, current=sheet, fallback=character(ctx, prev or {}))
-            sheet = b["character"]
-            if adjusting:   # a first attempt keeps the reviewed plan's generation prompt
-                gen_prompt, new_seed = b["generation_prompt"], b["new_seed"]
+            b, info = ctx.agent.build_character(history, current=sheet, title=title, fallback=character(ctx, prev or {}))
+            sheet, title = b["character"], b.get("title") or title   # the title follows the character
+            new_seed = adjusting and b["new_seed"]
             info = {**info, "rationale": b["rationale"]}
         w, h = config.IDENTITY_SIZE
-        out = {"mode": mode, "prompt": sheet_prompt(sheet, after=IDENTITY_SHOT),
-               "character_sheet": sheet, "character_history": history,
-               # carried to the generate step, so a character change made here reaches it
-               "generation_prompt": gen_prompt, "character": sheet_character(sheet),
+        out = {"mode": "generated", "prompt": sheet_prompt(sheet, after=IDENTITY_SHOT), "title": title,
+               "character_sheet": sheet, "character_history": history, "character": sheet_character(sheet),
                "params": {"model": _model(ctx, prev), "seed": _seed(prev, new_seed), "width": w, "height": h}}
         if info:
             out["agent_revision"] = info
@@ -218,7 +180,7 @@ class IdentityStep(Step):
     def _reference_inputs(self, ctx: Context, inp: dict) -> dict:
         """Uploaded identity. Adjust feedback either picks the person/crop (rules below) or changes the character's
         appearance: the agent turns it into an edit instruction for the current identity image (edits stack
-        attempt by attempt) and applies the same change to the generation prompt."""
+        attempt by attempt) and applies the same change to the character sheet."""
         prev = ctx.previous["inputs"] if ctx.previous else {}
         fb = (ctx.feedback or "").lower()
         select = prev.get("select", "largest")
@@ -232,19 +194,18 @@ class IdentityStep(Step):
             use = "original"
         elif "figure" in fb or "body" in fb:
             use = "figure+face"
-        gen_prompt = prev.get("generation_prompt") or ctx.plan["generation_prompt"]
         edits, base, edit, info, new_seed = list(prev.get("edits", [])), prev.get("base"), prev.get("edit"), None, False
         char = character(ctx, prev)
         history, sheet = _history(ctx, prev or None), prev.get("character_sheet")
         rebuild = sheet is None   # first attempt, or an older log without a sheet
-        sheet_image, crop_changed, adjusted = None, False, False   # sheet_image: fills what the history leaves open
+        sheet_image, crop_changed, title = None, False, prev.get("title")   # sheet_image: fills what the history leaves open
         initial_edit = prev.get("initial_edit")   # the requested character's difference from the upload
         if ctx.previous is None and char["description"]:
             # First attempt: the request may describe the character differently from the upload (outfit, hair,
             # body...). Apply that difference to the identity image now, so this step shows the character the
             # generate step will draw, instead of the plain upload.
             rev, info = ctx.agent.revise_reference_identity(
-                gen_prompt, "Make the person in the image match the requested character. Change only what differs; "
+                "Make the person in the image match the requested character. Change only what differs; "
                             "if the image already matches, change nothing.",
                 ctx.req.path_of(inp["identity_uploads"][0]).read_bytes(), char["description"], char["style"],
                 first=True)
@@ -252,23 +213,21 @@ class IdentityStep(Step):
             info = {**info, "rationale": rev["rationale"]}
             edit = initial_edit = rev["edit_instruction"].strip() or None
             if edit:
-                edits, gen_prompt = [edit], rev["generation_prompt"]
+                edits = [edit]
         elif ctx.previous is not None and ctx.feedback:
             crop_changed = (select, use) != (prev.get("select", "largest"), prev.get("use", "figure+face"))
             current = self._identity_image(ctx.previous, "figure+face" if prev.get("standardize") else use) \
                 if not crop_changed else None
             history.append({"source": "adjust", "text": ctx.feedback.strip()})
             rev, info = ctx.agent.revise_reference_identity(
-                gen_prompt, ctx.feedback, ctx.req.path_of(current).read_bytes() if current else None,
+                ctx.feedback, ctx.req.path_of(current).read_bytes() if current else None,
                 char["description"], char["style"])
             info = {**info, "rationale": rev["rationale"]}
             new_seed = rev["new_seed"]
             edit = rev["edit_instruction"].strip() or None
-            # The generation prompt only changes together with the image: what the identity step shows is
-            # what the generate step uses (a prompt-only change surfaced first in the generated image).
+            # The sheet only changes together with the image: what the identity step shows is what is saved.
             if edit or crop_changed:
-                gen_prompt = rev["generation_prompt"]
-                rebuild = adjusted = True
+                rebuild = True
                 sheet_image = ctx.req.path_of(current).read_bytes() if current else None
             if crop_changed:  # a different person/crop starts again from the upload: every edit so far (the
                 # requested character's difference and the reviewer's adjustments) is applied again, then the new one
@@ -280,11 +239,9 @@ class IdentityStep(Step):
                 if edit:
                     edits.append(edit)
         if rebuild:   # the sheet (the standard front image's prompt) follows the appearance changes
-            b, binfo = ctx.agent.build_character(history, gen_prompt, image=sheet_image,
-                                                 current=None if crop_changed else sheet, fallback=char)
-            sheet = b["character"]
-            if adjusted:
-                gen_prompt = b["generation_prompt"]
+            b, binfo = ctx.agent.build_character(history, image=sheet_image,
+                                                 current=None if crop_changed else sheet, title=title, fallback=char)
+            sheet, title = b["character"], b.get("title") or title   # the title follows the character
             info = {**(info or {}), "character_sheet": {**binfo, "rationale": b["rationale"]}}
         if sheet:
             char = sheet_character(sheet)
@@ -294,8 +251,7 @@ class IdentityStep(Step):
         elif any(w in fb for w in ("standard front", "regenerate the front", "front image")):
             standardize = True
         out = {"mode": "reference", "artifacts": inp["identity_uploads"], "select": select, "use": use,
-               "standardize": standardize,
-               "generation_prompt": gen_prompt, "character": char,
+               "standardize": standardize, "title": title, "character": char,
                "character_sheet": sheet, "character_history": history,
                "base": base, "edit": edit, "edits": edits, "initial_edit": initial_edit,
                "params": {"model": _model(ctx, prev), "seed": _seed(prev or None, new_seed)}}
@@ -607,7 +563,7 @@ IDENTITY_EDIT_TEMPLATE = ("Edit image 1: {instruction}. Keep everything else exa
 
 # ---- 3. pose -------------------------------------------------------------------------------------
 POSE_TEMPLATE = ("Full-body photo of an adult person in plain, close-fitting grey clothes, {pose}. The whole body is "
-                 "in frame, including both hands and feet. Plain light-grey studio background, even lighting.")
+                 "in frame. Plain light-grey studio background, even lighting.")
 
 
 class PoseStep(Step):
@@ -632,7 +588,7 @@ class PoseStep(Step):
         info, new_seed = None, False
         if ctx.previous is not None and ctx.feedback:
             rev, info = ctx.agent.revise_prompt("pose (generic figure used only to extract a skeleton)", prompt,
-                                                ctx.feedback, ctx.plan)
+                                                ctx.feedback, None)
             prompt, new_seed = rev["prompt"], rev["new_seed"]
             info = {**info, "rationale": rev["rationale"]}
         w, h = config.POSE_SIZE
@@ -967,33 +923,19 @@ class GenerateStep(Step):
         prev = ctx.previous["inputs"] if ctx.previous else None
         prompt = identity["inputs"].get("generation_prompt") or plan["generation_prompt"]
         char = character(ctx)
-        plan = {**plan, "character_description": char["description"], "style": char["style"]}   # as adjusted
         info, new_seed = None, False
         edited = bool(pose and (from_scene or pose["inputs"].get("mode") == "edited"))
-        # The prompt's pose wording only describes the plan's own pose. Edited poses, 3D scenes and saved poses
-        # (from another request) differ from it, and a prompt that contradicts the skeleton gives a mix of the
-        # reference's layout and the skeleton (seen: a saved side view with "facing forward, arms at sides": 0.24).
+        # The prompt has no pose wording (the generate request's prompt is written for a skeleton, docs §3.3.1): a
+        # prompt that contradicts the skeleton gives a mix of the reference's layout and the skeleton (seen: a saved
+        # side view with "facing forward, arms at sides": 0.24).
         strip_pose = bool(pose and (edited or pose["inputs"].get("mode") == "asset"))
-        if strip_pose and ctx.previous is None:
-            # The skeleton now defines the pose; old pose wording in the prompt fights it (seen: an edited
-            # raised arm ignored). Remove it, keep who/what/where.
-            rev, info = ctx.agent.revise_prompt(
-                "generate", prompt,
-                "The pose is now defined by a skeleton the user set by hand. Remove every description of the "
-                "pose, stance, gesture, limbs, hands and movement. Keep the person, clothing, style, framing and "
-                "background exactly, and keep any object the person holds or interacts with.", plan)
-            prompt = rev["prompt"] if info.get("engine") == "local" else (
-                f"the person in the reference image, {char['description'].rstrip('.')}, "
-                f"plain light-grey studio background, full body in frame")
-            info = {**info, "rationale": "pose wording removed: the "
-                    + ("saved" if pose["inputs"].get("mode") == "asset" else "edited") + " skeleton defines the pose"}
         strategy, view, view_kind, strategy_note = None, "", None, None
         if from_scene:
             sc_scene, _ = _scene_output(ctx.req, pose)
             sc_art = next((a for a in pose["outputs"]["artifacts"] if a.get("role") == "scene"), None)
             sc_vis = json.loads(ctx.req.path_of(sc_art).read_text()).get("visibility") if sc_art else None
             view, view_kind = scene_view(sc_scene, sc_vis) if sc_scene else ("", None)
-        elif strip_pose and control is not None:   # an edited or saved 2D pose: the plan's view words were stripped too
+        elif strip_pose and control is not None:   # an edited or saved 2D pose: the prompt has no view words
             pa = next((a for a in pose["outputs"]["artifacts"] if a.get("role") == "pose"), None)
             view = skeleton_view(json.loads(ctx.req.path_of(pa).read_text())["pose"]) if pa else ""
         if from_scene:   # how the character is put onto the 3D shot (phase-4 comparison, docs §11.7)
@@ -1015,7 +957,7 @@ class GenerateStep(Step):
                 feedback = None
         if ctx.previous is not None and feedback:
             base = prev.get("character_prompt") or prev["prompt"]
-            rev, info = ctx.agent.revise_prompt("generate", base, feedback, plan)
+            rev, info = ctx.agent.revise_prompt("generate", base, feedback, char)
             prompt, new_seed = rev["prompt"], rev["new_seed"]
             info = {**info, "rationale": rev["rationale"]}
         elif ctx.previous is not None:   # e.g. only a strategy switch: same character prompt as before
@@ -1315,5 +1257,5 @@ class RefineStep(Step):
                           service={"endpoint": "/refine", "host": client.hosts_used(), "meta": r["meta"]})
 
 
-STEPS: dict[str, Step] = {s.name: s for s in (PlanStep(), IdentityStep(), PoseStep(), SceneStep(), GenerateStep(),
+STEPS: dict[str, Step] = {s.name: s for s in (IdentityStep(), PoseStep(), SceneStep(), GenerateStep(),
                                              RefineStep(), MatteStep(), *(ViewStep(v) for v in ("left", "back", "right")))}

@@ -1,4 +1,4 @@
-"""Turnaround views of the identity (docs §3.2): the character standing still, seen from the front, left,
+"""Turnaround views of the identity (docs §3.1): the character standing still, seen from the front, left,
 back and right.
 
 Each view is one Qwen-Image generation: the identity image as reference + a standing skeleton seen from that side
